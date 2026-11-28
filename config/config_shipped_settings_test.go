@@ -76,10 +76,13 @@ func TestShippedConfigReadsEveryActivationSettingOperatorsTurnOn(t *testing.T) {
 	set("SaleReferenceActivationHeight", "1770000")
 	set("SaleReferenceMaxAgeSeconds", "7200")
 	set("SaleReferenceMaxStepBps", "1500")
+	set("ZNHBCurveScaleActivationHeight", "1773000")
+	set("ZNHBCurveScaleFactor", "10")
 	set("DelegatorHoldWeightActivationHeight", "1771000")
 	set("PotsoAbuseGuardsActivationHeight", "1772000")
 	set("HeartbeatTimestampBoundActivationHeight", "1773000")
 	set("LendingClosedDayClampActivationHeight", "1774000")
+	set("SlashSparesPOSHoldsActivationHeight", "1775000")
 	set("EscrowEnvelopeChainBindingActivationHeight", "1772000")
 	set("PayoutReceiptActivationHeight", "1727000")
 	set("RejectAmbiguousParamKeysFromUnix", "1900000000")
@@ -155,10 +158,13 @@ func TestShippedConfigReadsEveryActivationSettingOperatorsTurnOn(t *testing.T) {
 		"SaleReferenceActivationHeight":                       {cfg.SaleReferenceActivationHeight, 1770000},
 		"SaleReferenceMaxAgeSeconds":                          {cfg.SaleReferenceMaxAgeSeconds, 7200},
 		"SaleReferenceMaxStepBps":                             {cfg.SaleReferenceMaxStepBps, 1500},
+		"ZNHBCurveScaleActivationHeight":                      {cfg.ZNHBCurveScaleActivationHeight, 1773000},
+		"ZNHBCurveScaleFactor":                                {cfg.ZNHBCurveScaleFactor, 10},
 		"DelegatorHoldWeightActivationHeight":                 {cfg.DelegatorHoldWeightActivationHeight, 1771000},
 		"PotsoAbuseGuardsActivationHeight":                    {cfg.PotsoAbuseGuardsActivationHeight, 1772000},
 		"HeartbeatTimestampBoundActivationHeight":             {cfg.HeartbeatTimestampBoundActivationHeight, 1773000},
 		"LendingClosedDayClampActivationHeight":               {cfg.LendingClosedDayClampActivationHeight, 1774000},
+		"SlashSparesPOSHoldsActivationHeight":                 {cfg.SlashSparesPOSHoldsActivationHeight, 1775000},
 		"EscrowEnvelopeChainBindingActivationHeight":          {cfg.EscrowEnvelopeChainBindingActivationHeight, 1772000},
 		"[swap] PayoutReceiptActivationHeight":                {cfg.Swap.PayoutReceiptActivationHeight, 1727000},
 		"[governance] RejectAmbiguousParamKeysFromUnix":       {cfg.Governance.RejectAmbiguousParamKeysFromUnix, 1900000000},

@@ -94,7 +94,11 @@ func run() error {
 	}
 	codeTTL := parseDurationDefault(os.Getenv("IDENTITY_GATEWAY_CODE_TTL"), 10*time.Minute)
 	registerWindow := parseDurationDefault(os.Getenv("IDENTITY_GATEWAY_REGISTER_WINDOW"), time.Hour)
-	timestampSkew := parseDurationDefault(os.Getenv("IDENTITY_GATEWAY_TIMESTAMP_SKEW"), 5*time.Minute)
+	requestedSkew := parseDurationDefault(os.Getenv("IDENTITY_GATEWAY_TIMESTAMP_SKEW"), identitygateway.MaxTimestampSkew)
+	timestampSkew := identitygateway.ClampTimestampSkew(requestedSkew)
+	if timestampSkew != requestedSkew {
+		log.Printf("identity-gateway: WARNING: IDENTITY_GATEWAY_TIMESTAMP_SKEW %s is above the limit of %s (a signed request has no nonce, so it can be replayed for the whole window); using %s", requestedSkew, identitygateway.MaxTimestampSkew, timestampSkew)
+	}
 	idempotencyTTL := parseDurationDefault(os.Getenv("IDENTITY_GATEWAY_IDEMPOTENCY_TTL"), 24*time.Hour)
 	registerAttempts := parseIntDefault(os.Getenv("IDENTITY_GATEWAY_REGISTER_ATTEMPTS"), 5)
 
@@ -127,6 +131,9 @@ func run() error {
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  120 * time.Second,
+	}
+	if warning := identitygateway.PlainHTTPWarning(listenAddr); warning != "" {
+		log.Printf("identity-gateway: WARNING: %s", warning)
 	}
 	log.Printf("identity-gateway listening on %s", listenAddr)
 	return srv.ListenAndServe()

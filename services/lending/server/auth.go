@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"os"
 	"strings"
 
@@ -153,7 +154,7 @@ func (a *authenticator) authenticateByToken(ctx context.Context) bool {
 	}
 	for _, header := range md.Get("authorization") {
 		if token := parseBearerToken(header); token != "" {
-			if _, exists := a.tokens[token]; exists {
+			if a.tokenKnown(token) {
 				return true
 			}
 		}
@@ -163,11 +164,22 @@ func (a *authenticator) authenticateByToken(ctx context.Context) bool {
 		if trimmed == "" {
 			continue
 		}
-		if _, exists := a.tokens[trimmed]; exists {
+		if a.tokenKnown(trimmed) {
 			return true
 		}
 	}
 	return false
+}
+
+// tokenKnown reports whether presented is one of the configured API tokens. Every configured token is compared, in
+// constant time for equal lengths and without stopping at the first match, so the time taken does not tell a caller
+// how much of a token it guessed right (ledger PL-EXT-102; a plain map lookup compares as it goes).
+func (a *authenticator) tokenKnown(presented string) bool {
+	known := 0
+	for token := range a.tokens {
+		known |= subtle.ConstantTimeCompare([]byte(presented), []byte(token))
+	}
+	return known == 1
 }
 
 func (a *authenticator) authenticateByMTLS(ctx context.Context) bool {
@@ -186,8 +198,11 @@ func (a *authenticator) authenticateByMTLS(ctx context.Context) bool {
 	if len(state.VerifiedChains) == 0 && len(state.PeerCertificates) == 0 {
 		return false
 	}
+	// A certificate under the client CA proves who signed it, not that the holder may call this service: with no
+	// allowed common names nobody is authorized (ledger PL-EXT-102; the start-up checks of both daemons refuse that
+	// configuration, and this keeps the library safe when it is used without them).
 	if len(a.commonNames) == 0 {
-		return true
+		return false
 	}
 	for _, chain := range state.VerifiedChains {
 		if len(chain) == 0 {
@@ -207,7 +222,7 @@ func (a *authenticator) authenticateByMTLS(ctx context.Context) bool {
 
 func (a *authenticator) commonNameAllowed(name string) bool {
 	if len(a.commonNames) == 0 {
-		return true
+		return false
 	}
 	_, ok := a.commonNames[strings.TrimSpace(name)]
 	return ok

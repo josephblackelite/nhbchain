@@ -260,6 +260,12 @@ func main() {
 	node.SetVoteChainBindingActivationHeight(cfg.VoteChainBindingActivationHeight)
 	// The validator-set, slashing and staking chain rules; every one is off (zero) by
 	// default and set identically on every validator (core.ValidatorRules).
+	// The treasury curve's scale (PL-BC-E) is a price: a height with no usable factor, or a
+	// factor with no height, stops the node here instead of starting on a price nobody meant.
+	if scaleErr := core.ValidateZNHBCurveScale(core.ValidatorRulesFromConfig(cfg)); scaleErr != nil {
+		logger.Error("Invalid ZNHB curve scale settings", slog.Any("error", scaleErr))
+		os.Exit(1)
+	}
 	node.SetValidatorRules(core.ValidatorRulesFromConfig(cfg))
 	// Off (zero) by default; see config.Config.LendingFeeWithdrawActivationHeight.
 	// A chain rule, so the value is set identically on every validator.

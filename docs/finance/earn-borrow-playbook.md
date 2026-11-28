@@ -35,11 +35,11 @@ Parameters in the repository `config.toml` (`[lending]`):
 * `MaxLTVBps = 6000` (60%)
 * `LiquidationThresholdBps = 8500` (85%)
 
-Example with a reference price of 0.05 NHB per ZNHB (NHB is treated as 1 USD in
+Example with a reference price of 0.5 NHB per ZNHB (NHB is treated as 1 USD in
 the RPC's USD figures):
 
-* Deposit `50,000 ZNHB` -> collateral value `2,500 NHB`.
-* At 60% MaxLTV the maximum total debt is `1,500 NHB`.
+* Deposit `50,000 ZNHB` -> collateral value `25,000 NHB`.
+* At 60% MaxLTV the maximum total debt is `15,000 NHB`.
 * A `250 NHB` borrow passes if the pool has at least `250 NHB` available.
 
 ## 3. Where borrowed NHB comes from

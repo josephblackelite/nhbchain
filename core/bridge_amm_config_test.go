@@ -41,6 +41,8 @@ func TestBridgeAmmSettingsFromConfigEveryValue(t *testing.T) {
 		cfg.Bridge.WindowCapZNHBWei = "4000"
 		cfg.Bridge.DelayAboveZNHBWei = "500"
 		cfg.Bridge.DelayBlocks = 600
+		cfg.Bridge.Destinations = testConfigDestinations()
+		cfg.Bridge.AnyLockSender = true
 		return cfg
 	}
 	goodAmm := func() *config.Config {
@@ -72,11 +74,18 @@ func TestBridgeAmmSettingsFromConfigEveryValue(t *testing.T) {
 	if a.ActivationHeight != 0 || a.HasProvider {
 		t.Fatalf("an unrelated pool block was filled in: %+v", a)
 	}
-	// No cap written means no cap.
+	// A cap on one lock is required once the bridge is activated (outside review of 2026-11-26, item E): none, or a cap of
+	// zero that would refuse every lock, stops the node.
 	cfg := goodBridge()
-	cfg.Bridge.MaxLockZNHBWei = ""
-	if b, _, err = BridgeAmmSettingsFromConfig(cfg); err != nil || b.MaxLockWei != nil {
-		t.Fatalf("an empty cap must mean none: %+v %v", b, err)
+	for _, bad := range []string{"", "  ", "0", "00"} {
+		cfg.Bridge.MaxLockZNHBWei = bad
+		if _, _, err := BridgeAmmSettingsFromConfig(cfg); err == nil || !strings.Contains(err.Error(), "MaxLockZNHBWei is required") {
+			t.Fatalf("a cap of %q: %v, want a refusal naming MaxLockZNHBWei", bad, err)
+		}
+	}
+	cfg.Bridge.MaxLockZNHBWei = "1"
+	if b, _, err = BridgeAmmSettingsFromConfig(cfg); err != nil || b.MaxLockWei == nil || b.MaxLockWei.Cmp(big.NewInt(1)) != 0 {
+		t.Fatalf("the smallest cap, 1: %+v %v", b, err)
 	}
 	for _, bad := range []string{"-1", "ten", "1.5", "0x10"} {
 		cfg = goodBridge()

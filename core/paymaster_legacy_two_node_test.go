@@ -14,7 +14,7 @@ import (
 	"nhbchain/storage"
 )
 
-// PL-EXT-87 (a bug-bounty report): a transfer that carries a LEGACY paymaster signature (a
+// PL-EXT-87 (report of Ady Cs, mail 441): a transfer that carries a LEGACY paymaster signature (a
 // signature over tx.Hash(), the rule while PaymasterSponsorBindingActivationHeight is 0) is said to
 // be admitted by the proposer and to pass its simulation, while the peer rejects every proposal that
 // contains it with "state root mismatch", so nothing lands while it sits in the mempool.
@@ -224,8 +224,8 @@ func TestLegacySponsoredTransferProposerAndValidatorAgree(t *testing.T) {
 	})
 }
 
-// PL-R5T-22 part 1 executed through the real block path (ledger PL-R5T-22, a bug-bounty
-// report): with the shipped setting (the sponsor binding off) the sponsor's signature over tx.Hash() is
+// PL-R5T-22 part 1 executed through the real block path (ledger PL-R5T-22, report of abda mardhotillah,
+// mail 461): with the shipped setting (the sponsor binding off) the sponsor's signature over tx.Hash() is
 // also a valid ENVELOPE signature for the sponsor, so a copy of a sponsored transfer makes the sponsor
 // the sender and moves the sponsor's own NHB. With the binding on at the next height the copy is refused.
 func TestSponsorSignatureConfusionThroughRealBlocks(t *testing.T) {

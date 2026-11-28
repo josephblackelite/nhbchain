@@ -27,6 +27,16 @@ type seededLock struct {
 	Height    uint64
 }
 
+// seededLockWithToken is a lock as the chain writes it from PL-BC-P review 4: the token contract is a sixth field.
+type seededLockWithToken struct {
+	Sender    []byte
+	Amount    *big.Int
+	DestChain string
+	Dest      string
+	Height    uint64
+	Token     []byte
+}
+
 type seededRelease struct {
 	Recipient []byte
 	Amount    *big.Int
@@ -90,7 +100,7 @@ func TestBridgeGetLockReportsTheStoredRecord(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := crypto.MustNewAddress(crypto.NHBPrefix, sender).String()
-		if got.ID != 2 || got.Sender != want || got.AmountWei != "2000" || got.DestChain != "eip155:8453" || got.Dest != "0x1111111111111111111111111111111111111111" || got.Height != 102 {
+		if got.ID != 2 || got.Sender != want || got.AmountWei != "2000" || got.DestChain != "eip155:8453" || got.Dest != "0x1111111111111111111111111111111111111111" || got.Height != 102 || got.Token != "" {
 			t.Fatalf("param %s: lock 2 reads %+v, want sender %s", param, got, want)
 		}
 	}
@@ -262,4 +272,68 @@ func hexOf(b []byte) string {
 		out = append(out, digits[c>>4], digits[c&0x0f])
 	}
 	return string(out)
+}
+
+func TestBridgeGetLockReportsTheTokenTheLockWasMadeFor(t *testing.T) {
+	env := newTestEnv(t)
+	token := bytes.Repeat([]byte{0x22}, 20)
+	if err := env.node.WithState(func(m *nhbstate.Manager) error {
+		rec := seededLockWithToken{Sender: bytes.Repeat([]byte{0xA1}, 20), Amount: big.NewInt(7), DestChain: "eip155:8453", Dest: "0x1111111111111111111111111111111111111111", Height: 55, Token: token}
+		if err := m.KVPut([]byte("bridge/lock/1"), rec); err != nil {
+			return err
+		}
+		return m.KVPut([]byte("bridge/seq"), uint64(1))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, rpcErr := bridgeCall(t, env, "bridge_getLock", raw(`1`))
+	if rpcErr != nil {
+		t.Fatalf("bridge_getLock: %+v", rpcErr)
+	}
+	var got bridgeLockResult
+	if err := json.Unmarshal(result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Token != "0x"+strings.Repeat("22", 20) || got.DestChain != "eip155:8453" {
+		t.Fatalf("the lock reads %+v, want the token 0x22...22 on eip155:8453", got)
+	}
+	listed, rpcErr := bridgeCall(t, env, "bridge_listLocks")
+	if rpcErr != nil {
+		t.Fatalf("bridge_listLocks: %+v", rpcErr)
+	}
+	var list bridgeLocksResult
+	if err := json.Unmarshal(listed, &list); err != nil || len(list.Locks) != 1 || list.Locks[0].Token != got.Token {
+		t.Fatalf("the listing reads %+v (%v), want the same token", list, err)
+	}
+}
+
+func TestBridgeGetStatusListsTheServedDestinations(t *testing.T) {
+	env := newTestEnv(t)
+	params := core.BridgeParams{
+		FromHeight: 1, Threshold: 2, MaxReleaseWei: big.NewInt(1_000), WindowBlocks: 1_000, WindowCapWei: big.NewInt(5_000),
+		Signers: [][20]byte{{1}, {2}, {3}}, AnyLockSender: true,
+		Destinations: []core.BridgeDestination{
+			{Chain: "eip155:8453", Token: [20]byte{0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22}},
+			{Chain: "eip155:1", Token: [20]byte{0xAB}},
+		},
+	}
+	params.Guardian[19] = 0x99
+	env.node.SetBridgeAndAmm(core.BridgeSettings{ActivationHeight: 1, Params: []core.BridgeParams{params}}, core.AmmSettings{})
+	result, rpcErr := callRPC(t, env, func(w *httptest.ResponseRecorder, req *RPCRequest) {
+		env.server.handleBridgeStatus(w, env.newRequest(), req)
+	})
+	if rpcErr != nil {
+		t.Fatalf("bridge_getStatus: %+v", rpcErr)
+	}
+	var got bridgeStatusResult
+	if err := json.Unmarshal(result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Destinations) != 2 || got.Destinations[0].Chain != "eip155:8453" || got.Destinations[0].Token != "0x"+strings.Repeat("22", 20) ||
+		got.Destinations[1].Chain != "eip155:1" || got.Destinations[1].Token != "0xab"+strings.Repeat("00", 19) {
+		t.Fatalf("the status lists %+v, want both served chains with their tokens", got.Destinations)
+	}
+	if !strings.Contains(string(result), `"destinations":[{"chain":"eip155:8453"`) {
+		t.Fatalf("the JSON does not carry the destinations: %s", result)
+	}
 }

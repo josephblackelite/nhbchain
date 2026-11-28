@@ -478,9 +478,9 @@ const (
 	TxTypeBridgeLock TxType = 0x4E
 
 	// TxTypeBridgeRelease pays ZNHB out of the bridge escrow to a recipient, once, for a burn on
-	// the other chain (ledger PL-BC-C). Signed by the configured bridge authority only; tx.Value is
-	// the amount; Data is RLP([burnId, recipient]) and burnId can be used once. Valid only from
-	// BridgeActivationHeight.
+	// the other chain (ledger PL-BC-C). Carries zero value; Data is RLP([op, burnId, recipient, amount,
+	// signatures]) with the threshold of the release signers' signatures and burnId usable once. Valid
+	// only from BridgeActivationHeight.
 	TxTypeBridgeRelease TxType = 0x4F
 
 	// TxTypeAmmAddLiquidity, TxTypeAmmRemoveLiquidity and TxTypeAmmSwap are the native ZNHB/NHB

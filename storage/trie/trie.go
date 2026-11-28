@@ -1,6 +1,8 @@
 package trie
 
 import (
+	"sync"
+
 	"github.com/ethereum/go-ethereum/common"
 	gethtypes "github.com/ethereum/go-ethereum/core/types"
 	gethtrie "github.com/ethereum/go-ethereum/trie"
@@ -20,8 +22,14 @@ import (
 // The keys passed into Get/Update are expected to be fully hashed (keccak256)
 // before insertion, matching the historical behaviour of the project.
 //
-// Trie is not safe for concurrent use.
+// A read changes the go-ethereum trie too (Get resolves a node from the database
+// and stores it as the cached root), so a read is not a safe thing to do beside
+// another read, and the node reads accounts under a read lock that lets many
+// readers in at once (ledger PL-EXT-113). Every method of this wrapper therefore
+// takes mu for its whole length: one call at a time per trie. Copy returns a
+// trie of its own with its own lock.
 type Trie struct {
+	mu     sync.Mutex
 	store  storage.Database
 	trieDB *triedb.Database
 	trie   *gethtrie.Trie
@@ -50,6 +58,8 @@ func NewTrie(store storage.Database, root []byte) (*Trie, error) {
 
 // Get retrieves a value from the trie for the provided key.
 func (t *Trie) Get(key []byte) ([]byte, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.trie.Get(key)
 }
 
@@ -57,33 +67,45 @@ func (t *Trie) Get(key []byte) ([]byte, error) {
 // key is malformed. The wrapper exists for backwards compatibility with legacy
 // callers that historically relied on go-ethereum's helper.
 func (t *Trie) TryGet(key []byte) ([]byte, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.trie.Get(key)
 }
 
 // Update inserts or updates a value in the trie for the provided key.
 func (t *Trie) Update(key, value []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.trie.Update(key, value)
 }
 
 // TryUpdate inserts or updates a value in the trie while tolerating malformed
 // keys. It preserves historical behaviour relied upon by legacy tests.
 func (t *Trie) TryUpdate(key, value []byte) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.trie.Update(key, value)
 }
 
 // Hash returns the root hash of the trie reflecting all in-memory mutations.
 func (t *Trie) Hash() common.Hash {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.trie.Hash()
 }
 
 // Root returns the last committed root hash.
 func (t *Trie) Root() common.Hash {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.root
 }
 
 // Reset discards any in-memory changes and reloads the trie at the provided
 // root. It is primarily used to roll back speculative state transitions.
 func (t *Trie) Reset(root common.Hash) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	underlying, err := gethtrie.New(gethtrie.TrieID(root), t.trieDB)
 	if err != nil {
 		return err
@@ -97,6 +119,8 @@ func (t *Trie) Reset(root common.Hash) error {
 // cloning facilities. The returned trie shares the same underlying database but
 // can be mutated independently.
 func (t *Trie) Copy() (*Trie, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	copied := t.trie.Copy()
 	return &Trie{
 		store:  t.store,
@@ -110,6 +134,8 @@ func (t *Trie) Copy() (*Trie, error) {
 // root hash. After committing the wrapper recreates the underlying trie so it
 // can be reused for subsequent transitions.
 func (t *Trie) Commit(parent common.Hash, blockNumber uint64) (common.Hash, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	newRoot, nodes := t.trie.Commit(false)
 	if nodes != nil {
 		merged := trienode.NewMergedNodeSet()

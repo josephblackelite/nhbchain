@@ -15,6 +15,7 @@ import (
 	"nhbchain/core/types"
 	"nhbchain/crypto"
 	nativecommon "nhbchain/native/common"
+	"nhbchain/native/pos"
 	statebank "nhbchain/state/bank"
 	statepotso "nhbchain/state/potso"
 )
@@ -332,6 +333,14 @@ func (sp *StateProcessor) processPendingEvidence(currentHeight uint64) error {
 	reachUnbonds := ruleActiveAt(sp.validatorRules.SlashPendingUnbondsActivationHeight, currentHeight)
 	if reachUnbonds {
 		validatorSlasher = validatorSlasher.ReachingPendingUnbonds()
+	}
+	// From the activation height the slash leaves alone the part of the offender's locked
+	// balance that pending point-of-sale authorizations hold (PL-EXT-94): that ZNHB is a
+	// payer's money reserved for a merchant, and forfeiting it left the capture, the void and
+	// the expiry sweep of those authorizations refusing and the stake below what was
+	// delegated in. Before it, the slash takes whatever the locked balance holds, as always.
+	if ruleActiveAt(sp.validatorRules.SlashSparesPOSHoldsActivationHeight, currentHeight) {
+		validatorSlasher = validatorSlasher.SparingPendingHolds(pos.NewLifecycle(manager).PendingHeld)
 	}
 	slasher := sp.bookedSlasher(validatorSlasher)
 	engine := penalty.NewEngine(catalog, ledger, slasher).WithRecords(manager)

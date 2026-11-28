@@ -74,6 +74,8 @@ Two transaction paths sell from the Sale Pool:
 
 Both fail when `cumulative_sale_distributed` plus the amount would exceed 800,000,000 ZNHB (`curve.ErrExceedsSalePool`); a later buyback can lower the counter.
 
+**Scaling the curve (`ZNHBCurveScaleActivationHeight`, `ZNHBCurveScaleFactor`).** The table above is a constant of the code, so a different starting price needs a chain rule that every validator holds at the same height. From block 3,139,000 (factor 10, live) every price the curve names is the table times a whole factor, exactly (`curve.Params.Scaled`; no rounding step of its own, so `Cost` stays exactly path-independent and a purchase across a tranche boundary blends the same way). With a factor of 10 the first tranche is `0.50`, the last just under `10.00` and the terminal price `10.00`; the tranche the sale is on, the amount sold and the Sale Pool do not change, so the sale continues from the same tranche at ten times the price, and every unit already sold stays sold at the price it was sold at. Below the height, and with the height at 0, the curve is the one in the table. On this network the factor is 10 from block 3,139,000: the first tranche is 0.50 and the sale, which was on tranche 103 at the original 0.0510, continued from that tranche at 0.5097.
+
 ---
 
 ## 5) The Reward Pool and the halving schedule

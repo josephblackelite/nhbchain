@@ -21,6 +21,12 @@ func classifyBridgeAmmError(err error) (proposalTxDisposition, bool) {
 		errors.Is(err, ErrAmmAdminWallet):
 		return proposalDispositionPrune, true
 	case errors.Is(err, ErrBridgeInsufficientBalance),
+		// A rotation can add a chain or a sender later, and a cancelled release can come in a later transaction, so these
+		// are skipped, not pruned. The first and the third were declared but not listed in the first R16f candidate and
+		// fell to the default quarantine (found while adding the sender list, 2026-11-26).
+		errors.Is(err, ErrBridgeDestinationNotServed),
+		errors.Is(err, ErrBridgeSenderNotAllowed),
+		errors.Is(err, ErrBridgeNotCancelled),
 		errors.Is(err, ErrBridgeEscrowShort),
 		errors.Is(err, ErrBridgePaused),
 		errors.Is(err, ErrBridgeWindowCap),

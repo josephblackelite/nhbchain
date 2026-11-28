@@ -501,6 +501,30 @@ type Config struct {
 	// same height on every validator, above the chain tip, with all of them restarted
 	// together. See core.ValidatorRules.
 	LendingClosedDayClampActivationHeight uint64 `toml:"LendingClosedDayClampActivationHeight"`
+	// SlashSparesPOSHoldsActivationHeight is the first block height from which a proven
+	// double-sign forfeits only the part of the offender's locked ZNHB that no pending
+	// point-of-sale authorization holds (PL-EXT-94). Authorize moves a payer's liquid ZNHB
+	// into its locked balance, the same balance that carries a validator's own bond, and the
+	// slash used to take whatever that balance held: a merchant's authorization was left
+	// uncapturable, unvoidable and unexpirable ("locked balance inconsistent") and the stake
+	// fell below what was delegated in. 0 (the default) = never. A chain rule: set the same
+	// height on every validator, above the chain tip, with all of them restarted together.
+	// See core.ValidatorRules.
+	SlashSparesPOSHoldsActivationHeight uint64 `toml:"SlashSparesPOSHoldsActivationHeight"`
+	// GovernanceStakeVotingActivationHeight is the first block height from which a governance
+	// vote carries the voter's STAKE share of the last POTSO weight snapshot (its
+	// stakeShareBps, which sums to 10,000 over the entries) and no longer its whole weight,
+	// which is 70 percent stake share and 30 percent ENGAGEMENT share (PL-EXT-39). Engagement
+	// is a share of the engaged total and costs one transaction an epoch, so while nobody else
+	// is engaged a wallet with no stake at all holds the whole 30 percent, above the 20 percent
+	// quorum, and passes a proposal alone unless the validators vote against it. From the height
+	// an account with no stake has no voting power, and a proposal needs a real share of the
+	// stake. Quorum and pass threshold are read as before, over the same 10,000 scale. The
+	// reward split is not touched (see PotsoAbuseGuardsActivationHeight for its guards). 0 (the
+	// default) = never, which both live validators run with. A chain rule: set the same height
+	// on every validator, above the chain tip, with all of them restarted together. See
+	// core.ValidatorRules and governance.Engine.SetStakeVoting.
+	GovernanceStakeVotingActivationHeight uint64 `toml:"GovernanceStakeVotingActivationHeight"`
 	// EscrowEnvelopeChainBindingActivationHeight is the first block height from which
 	// the signed payload of a delegated escrow create, release, refund or dispute, and
 	// the decision payload of an arbitration quorum, must carry the network's own chain
@@ -819,6 +843,22 @@ type Config struct {
 	// always be replaced. The size is an owner decision. A chain rule: the same value
 	// on every validator.
 	SaleReferenceMaxStepBps uint64 `toml:"SaleReferenceMaxStepBps"`
+	// ZNHBCurveScaleActivationHeight is the first block height from which every price the
+	// Genesis Treasury Distribution Curve names (the direct purchase, the swap voucher
+	// mint's curve guard, the quote, the tokenomics state and the buyback's curve price)
+	// is the curve's table times ZNHBCurveScaleFactor, exactly (PL-BC-E). The tranche the
+	// sale is on, the amount sold and the Sale Pool do not change: the next unit costs
+	// factor times what it would have, and a unit already sold stays sold at the price
+	// it was sold at. 0 (the default) leaves the curve as it was at every height. When it
+	// is set ZNHBCurveScaleFactor must be 2 to 1000 or the node refuses to start. A chain
+	// rule: set the same two values on every validator, above the chain tip, with all of
+	// them restarted together. See core/znhb_curve_scale.go.
+	ZNHBCurveScaleActivationHeight uint64 `toml:"ZNHBCurveScaleActivationHeight"`
+	// ZNHBCurveScaleFactor is the whole number the curve's prices are multiplied by from
+	// ZNHBCurveScaleActivationHeight (10 turns the $0.05 first tranche into $0.50 and the
+	// $1.00 last into $10.00). The size is an owner decision. A chain rule: the same value
+	// on every validator.
+	ZNHBCurveScaleFactor uint64 `toml:"ZNHBCurveScaleFactor"`
 }
 
 // RPCRouteRateLimit captures optional per-method quota overrides for the JSON-RPC server.

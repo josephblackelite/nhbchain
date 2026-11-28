@@ -516,6 +516,32 @@ senderless design of `main` is ever brought here, its own registry namespace (co
   block's pass. Cycles already stranded on a closed day before the height stay stranded:
   the rule does not go back. Changed only with all validators restarted together, to a
   height above the chain tip.
+- `GovernanceStakeVotingActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`, handed to the governance engine by
+  `StateProcessor.governanceEngine`). From the height `Engine.CastVote` freezes into the ballot the voter's
+  `StakeShareBps` of the last POTSO weight snapshot (which sums to 10,000 over the entries) and no longer its
+  `WeightBps` (70 percent stake share plus 30 percent engagement share): engagement is a share of the engaged
+  total and costs one transaction an epoch, so a wallet with no stake could hold all of it (3,000 of 10,000
+  basis points against a quorum of 2,000) and pass a proposal alone (PL-EXT-39). From the height an account
+  with no stake has no voting power (`governance: voter has zero voting power`); quorum, pass threshold and the
+  tally are read as before. Ballots cast before the height keep the power they were cast with. It decides what a
+  transaction does, so it is changed only with all validators restarted together, to a height above the chain
+  tip. The reward split of POTSO is not touched. 0 (the shipped value) = never.
+- `SlashSparesPOSHoldsActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height a proven
+  double-sign (`processPendingEvidence`) forfeits at most the offender's `LockedZNHB` less
+  the amount its pending point-of-sale authorizations hold (`pos.Lifecycle.PendingHeld`,
+  through `ValidatorSlasher.SparingPendingHolds`); the stake is lowered by what was
+  actually forfeited, and when the slasher also reaches pending unbonds
+  (`SlashPendingUnbondsActivationHeight`) the part it could not take goes on to them as
+  before. Before the height (and with the height 0 = never) the slash takes whatever the
+  locked balance holds, holds included, as on both live validators. The reason: `Authorize`
+  moves the payer's liquid ZNHB into `LockedZNHB`, the balance that also carries a
+  validator's own bond, so a slash of the whole stake forfeited ZNHB a merchant's
+  authorization had reserved; the capture, the void and the expiry sweep then refused with a
+  locked balance below the holds and the stake fell below what was delegated in (ledger
+  PL-EXT-94). A slash already applied is not undone. Changed only with all validators
+  restarted together, to a height above the chain tip.
 - `PotsoTreasuryShortfallActivationHeight` must be identical on every validator
   (`config/config.go`; carried as `core.ValidatorRules`). From the height
   `processPotsoRewardEpoch` takes the reward budget to be the emission instead of capping
@@ -654,22 +680,27 @@ senderless design of `main` is ever brought here, its own registry namespace (co
 - `SponsoredTransferFeeCreditActivationHeight` must be identical on every validator (`config/config.go`). From the height the fee debited from a sponsor for a sponsored NHB transfer is credited to the transfer fee collector whenever it is positive, not only while the transfer gas policy is enabled (the policy is disabled whenever its free-tier spend limit is zero); below the height, with the policy disabled, the debited fee is destroyed. It decides which transactions are valid or what a block leaves behind, so it is changed only with all validators restarted together, to a height above the chain tip.
 - `SwapVoucherSignedBudgetActivationHeight` must be identical on every validator (`config/config.go`). From the height the USD budget the treasury's curve-price guard compares a voucher mint with is the signed fiat amount of a USD voucher, a submission whose usdAmount is set and differs from it is refused (a payload error, pruned) and a voucher in any other currency is refused (unsupported fiat, pruned) because nothing the issuer signs gives its value in USD; below the height the budget is the submission's own usdAmount, which is not signed. It decides which transactions are valid or what a block leaves behind, so it is changed only with all validators restarted together, to a height above the chain tip.
 - `BuybackUnpriceableEpochRefundActivationHeight` must be identical on every validator (`config/config.go`). From the height an epoch whose buyback price cannot be computed (a governed discount or safety margin of 10,000 basis points makes the highest price zero) is settled like an epoch with no reference price: nothing is bought, every seller gets the escrowed ZNHB back, the epoch's reference price and asks are cleared and the settlement event reports that no reference price was used; below the height the settlement fails with "price must be positive" and the block that closes the epoch is rejected by every validator. It decides which transactions are valid or what a block leaves behind, so it is changed only with all validators restarted together, to a height above the chain tip.
-- `BridgeActivationHeight`, `MaxLockZNHBWei`, `Signers`, `SignerThreshold`, `Guardian`, `MaxReleaseZNHBWei`, `WindowBlocks`, `WindowCapZNHBWei`, `DelayAboveZNHBWei`, `DelayBlocks` and `Rotations` (`[bridge]`) must be identical on every validator (`config/bridge_amm.go`, parsed by `core.BridgeAmmSettingsFromConfig`; the node refuses to start with an activated bridge and any missing or inconsistent value).
+- `BridgeActivationHeight`, `MaxLockZNHBWei`, `Signers`, `SignerThreshold`, `Guardian`, `MaxReleaseZNHBWei`, `WindowBlocks`, `WindowCapZNHBWei`, `DelayAboveZNHBWei`, `DelayBlocks`, `Destinations`, `LockSenders`, `AnyLockSender` and `Rotations` (`[bridge]`) must be identical on every validator (`config/bridge_amm.go`, parsed by `core.BridgeAmmSettingsFromConfig`; the node refuses to start with an activated bridge and any missing or inconsistent value).
   From the height `TxTypeBridgeLock` (0x4E) and `TxTypeBridgeRelease` (0x4F) are valid; before it, and while the height is 0 (the shipped value), the two bytes are rejected as
   `ErrUnknownTransactionType`, as on every earlier release. A lock moves ZNHB from the sender into a module-owned escrow account (`bridgeEscrowAddress`) and records the destination chain and
-  address. Stage 1 of the trust plan (ledger PL-BC-C): no single key releases ZNHB. One transaction type, 0x4F, carries five operations (`Op` in the payload): 0 release, 1 execute, 2 cancel, 3 pause, 4 unpause.
+  address. Stage 1 of the trust plan (ledger PL-BC-C): no single key releases ZNHB. One transaction type, 0x4F, carries six operations (`Op` in the payload): 0 release, 1 execute, 2 cancel, 3 pause, 4 unpause, 5 reinstate.
   A release (any sender) carries the amount in its payload and at least `SignerThreshold` distinct signatures of the signers in force over `BridgeReleaseDigest` (domain `NHB_BRIDGE_RELEASE_V1`, the network chain id,
   the escrow address, the burn id, the recipient, the amount; keccak256; 65-byte signatures with v 0/1 or 27/28); a bundle may hold at most one signature per signer, and one signature that is malformed or not from a
   signer in force fails the whole release. It pays the escrow's ZNHB to a recipient once per burn id and never more than what was locked, not yet released and not already waiting. One release is at most
   `MaxReleaseZNHBWei`; the releases accepted (paid or queued) in one window of `WindowBlocks` blocks (`height / WindowBlocks`) are at most `WindowCapZNHBWei`, counted when a release is accepted and not given back
   by a cancel. A release above `DelayAboveZNHBWei` is queued instead of paid and can be executed by anyone from `DelayBlocks` blocks later (the block at the due height itself is allowed); the ZNHB stays in the
   escrow meanwhile and the queued amount is part of `bridgeTotals.Pending`. The guardian pauses (locks, releases and executions stop), unpauses and cancels a waiting release; it cannot release, it must not be a
-  signer, and a cancelled burn id stays spent (the ZNHB stays in the escrow; paying the holder needs a new signed burn id). `Rotations` replace signers, guardian and limits from a scheduled height (nothing
-  inherited); a queued release keeps its due height across a rotation. Neither a lock nor a release creates or destroys ZNHB, neither touches the Sale or Reward pool counters, and the admin wallet can neither lock nor receive, so
+  signer, and a cancelled burn id stays spent against a signed release (the ZNHB stays in the escrow). The guardian alone may REINSTATE a cancelled release (op 5; PL-BC-P review 4, H7): it becomes a waiting release again for exactly the
+  recipient and amount of the cancelled record (the payload's fields are ignored), as a new release for every limit (at most `MaxReleaseZNHBWei` now in force, counted in the window it comes back in in addition to the window it was first
+  counted in, covered by what is locked and not released or waiting, refused while paused, never to the admin wallet or the escrow) with a fresh `DelayBlocks` from the reinstatement; a quorum of signers cannot reinstate. `Destinations`
+  (PL-BC-P review 4, H1 and H3) are the outside chains the rules in force serve, each with the 0x token contract on it (at least one, at most 32, chains `eip155:<id>` listed once, tokens 20 bytes and not zero): a lock to any other chain is
+  refused (`ErrBridgeDestinationNotServed`) before the sender is debited, and the lock records the token contract its chain had when it was made (`bridge.locked` carries it as `token`). `LockSenders` and `AnyLockSender` (owner's order of 2026-11-26, after the fifth outside review, R5-11 and R5-4(c)) say who may lock under the rules in force: the addresses on `LockSenders` (1 to 256, no repeats) or every address when `AnyLockSender` is true; exactly one of the two is required once the bridge is activated (an empty list is never read as "anyone"), and a lock from any other address is refused (`ErrBridgeSenderNotAllowed`, skipped) after the syntax and destination checks and before the sender is debited, so ZNHB that no relayer accepts is never locked. `Rotations` replace signers, guardian, limits and
+  destinations and lock senders from a scheduled height (nothing inherited); a queued release keeps its due height across a rotation. Neither a lock nor a release creates or destroys ZNHB, neither touches the Sale or Reward pool counters, and the admin wallet can neither lock nor receive, so
   `CheckZNHBSupplyInvariant` is unaffected; `CheckBridgeInvariant` (escrow balance at least locked minus released, and what is waiting at most what is outstanding) is checked by the tests after every operation. New
   transaction types, so every validator is restarted together on the same binary before the height. `bridge_getStatus` is a read-only view of the escrow: escrow, outstanding, pending, `escrowCovered`,
-  the signers, threshold, guardian, caps, the window's use and the next rotation. `bridge_getLock` (one lock by id), `bridge_listLocks` (locks above an id, at most 200 per call, with the newest id) and
-  `bridge_getRelease` (a burn id: paid, pending with its due height, cancelled, or none) are read-only too; they add no setting, so the settings digest and every state root are unchanged.
+  the signers, threshold, guardian, caps, the window's use, the served destinations with their tokens, `lockSenders` and `anyLockSender` and the next rotation; `maxLockWei` reads "" when the chain sets no per-lock cap and the decimal cap otherwise (a cap of zero reads "0"). `bridge_getLock` (one lock by id), `bridge_listLocks` (locks above an id, at most 200 per call, with the newest id) and
+  `bridge_getRelease` (a burn id: paid, pending with its due height, cancelled, or none) are read-only too (the lock views carry the token contract of the lock). The `Destinations` list is a new field of the `[bridge]` section, so the shipped settings digest root changed
+  from b9bfbc79 (R16e) to b4dbc41e (R16f) although every shipped value is still empty; `LockSenders` and `AnyLockSender` are two more fields of the same section, so it changed again, to 627d33d9, in the sender-list amendment of R16f; a second amendment (sixth outside review, 2026-11-26) adds no field and does not change the root: the settings refuse an all-zero signer or guardian address and require `MaxLockZNHBWei` to be set and above zero once the bridge is activated (the node refuses to start otherwise), and a lock whose destination is the zero address or the destination chain's own served token contract is refused before the debit (`ErrBridgeInvalidPayload`); in the consensus engine a vote of a type other than prevote or precommit, and a vote not signed with secp256k1, are refused at ingress (the quorum certificate is built from secp256k1 votes alone), the proposer is not chosen from a partial population (a validator whose account cannot be read means no proposer is named, and a proposal from any validator is accepted as when none can be determined), and a round ends as soon as its own propose, prevote or precommit committed the height; nothing here changes a block while `BridgeActivationHeight` is 0. `ErrBridgeDestinationNotServed`, `ErrBridgeSenderNotAllowed` and `ErrBridgeNotCancelled` are skipped by the proposal classifier (the first and the last had been left to the default quarantine); a test requires every bridge error declared in `core/bridge_lock_release.go` to be named in `core/bridge_amm_classify.go`.
 - `AmmActivationHeight`, `SwapStartHeight`, `FeeBps`, `MaxSwapBps`, `LiquidityProvider`, `MinReserveZNHBWei` and `MinReserveNHBWei` (`[amm]`) must be identical on every validator.
   From `AmmActivationHeight` `TxTypeAmmAddLiquidity` (0x50) and `TxTypeAmmRemoveLiquidity` (0x51) are valid for the configured provider only, and `TxTypeAmmSwap` (0x52) from `SwapStartHeight`
   (0 = swaps never open); before that the bytes are unknown types. One constant-product pool (`native/amm`, exact integer arithmetic, outputs rounded down, so the reserve product never falls)
@@ -752,6 +783,23 @@ senderless design of `main` is ever brought here, its own registry namespace (co
   minimum depth. `znhb_getTokenomicsState` carries a `saleReference` object (active, paused, the
   rate, its signed time and age) only where the height is set; `znhb_quoteBuy` answers HTTP 503
   "sales are paused" instead of the curve while the rule is on and no reference is fresh.
+- `ZNHBCurveScaleActivationHeight` and `ZNHBCurveScaleFactor` must be identical on every validator
+  (`config/config.go`; carried in `core.ValidatorRules`, logic in `core/znhb_curve_scale.go` and
+  `curve.Params.Scaled`). From the height every price the Genesis curve names is its table times the
+  whole factor, exactly (no rounding step of its own): the direct purchase `applyBuyZNHB`, the swap
+  voucher mint's curve guard, `QuoteBuyZNHB`, `znhb_getTokenomicsState` (the price the NEXT block
+  charges) and the curve price the buyback's highest price is taken from. The counter
+  `cumulative_sale_distributed`, the tranche the sale is on, the Sale Pool, every balance and every
+  unit already sold are untouched, and the blend across a tranche boundary is the same, so `Cost`
+  stays exactly path-independent. A quote or a voucher struck at the old price and sent in a block
+  at or after the height is refused on price (`price moved`, or the voucher's slippage guard), never
+  charged or minted at the old price. Below the height, and while the height is 0, `curveParamsAt`
+  returns the unscaled curve, the one object every earlier release used, so replay of an earlier
+  block is byte-identical. Both nodes refuse to start on a height with a factor outside 2 to 1000 or
+  a factor with no height (`ValidateZNHBCurveScale`). The rule changes what a sale costs, so it is
+  changed only with all validators restarted together, to a height above the chain tip (PL-BC-E).
+  `znhb_getTokenomicsState` carries a `curveScale` object (active, factor, height) only where the
+  height is set.
 - `POSHoldUnstakeGuardActivationHeight` must be identical on every validator
   (`config/config.go`, `POSHoldUnstakeGuardActivationHeight`): it decides whether an
   unstake that would take funds backing a pending POS hold is valid.

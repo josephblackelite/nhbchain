@@ -6110,7 +6110,9 @@ func (sp *StateProcessor) applyBuyZNHB(tx *types.Transaction, sender []byte, sen
 	}
 	c1 := new(big.Int).Add(c0, payload.ZNHBAmount)
 
-	params := curve.Default()
+	// PL-BC-E: from ZNHBCurveScaleActivationHeight the curve's table is multiplied by the
+	// factor; below it, or with the rule off, this is the curve every earlier release used.
+	params := sp.curveParams()
 	costRat, err := params.Cost(c0, c1)
 	if err != nil {
 		if errors.Is(err, curve.ErrExceedsSalePool) {

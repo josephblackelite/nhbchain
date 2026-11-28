@@ -298,6 +298,7 @@ func TestBridgeAmmSettingsFromConfig(t *testing.T) {
 	// An activated block with a bad value is an error (the mains refuse to start).
 	cfgBad := newTestConfigForBridge()
 	cfgBad.Bridge.BridgeActivationHeight = 5
+	cfgBad.Bridge.MaxLockZNHBWei = "100"
 	cfgBad.Bridge.Signers = []string{"nope", "nope too"}
 	if _, _, err := BridgeAmmSettingsFromConfig(cfgBad); err == nil || !strings.Contains(err.Error(), "Signers") {
 		t.Fatalf("an activated bridge with bad signers: %v", err)

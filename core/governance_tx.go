@@ -155,6 +155,8 @@ func (sp *StateProcessor) governanceEngine() *governance.Engine {
 	engine.SetFeeSchedule(sp.feeScheduleHost())
 	// Off (zero) unless configured: see SetBuybackPriceGuard.
 	engine.SetBuybackPriceGuard(sp.buybackPriceGuardFromHeight, sp.blockHeight)
+	// Off (zero) unless configured: see SetStakeVoting (PL-EXT-39).
+	engine.SetStakeVoting(sp.validatorRules.GovernanceStakeVotingActivationHeight, sp.blockHeight)
 	return engine
 }
 

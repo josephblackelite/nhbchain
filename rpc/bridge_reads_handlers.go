@@ -22,12 +22,34 @@ type bridgeLockResult struct {
 	DestChain string `json:"destChain"`
 	Dest      string `json:"dest"`
 	Height    uint64 `json:"height"`
+	// Token is the token contract on destChain the lock was made for ("" for a record written without one).
+	Token string `json:"token"`
+}
+
+// bridgeReadPointResult says which committed block an answer was read from: the height of the newest block whose state the
+// answer reflects, and its header hash (0x and 64 hex digits; the genesis block is height 0). Two answers belong to one block
+// exactly when both fields are equal (ledger PL-BC-R6-08, the seventh outside review). It is part of every bridge read.
+type bridgeReadPointResult struct {
+	ReadHeight    uint64 `json:"readHeight"`
+	ReadBlockHash string `json:"readBlockHash"`
+}
+
+func readPointResult(p core.BridgeReadPoint) bridgeReadPointResult {
+	return bridgeReadPointResult{ReadHeight: p.Height, ReadBlockHash: p.BlockHash}
+}
+
+// bridgeLockReadResult is one lock with the block it was read at (a lock inside a listing carries no point of its own: the
+// listing has one).
+type bridgeLockReadResult struct {
+	bridgeLockResult
+	bridgeReadPointResult
 }
 
 type bridgeLocksResult struct {
 	Locks []bridgeLockResult `json:"locks"`
 	// LastLockID is the id of the newest lock (0 when there is none): more are waiting when the last one listed is below it.
 	LastLockID uint64 `json:"lastLockId"`
+	bridgeReadPointResult
 }
 
 type bridgeReleaseResult struct {
@@ -37,10 +59,11 @@ type bridgeReleaseResult struct {
 	AmountWei    string `json:"amountWei"`
 	Height       uint64 `json:"height"`
 	ExecutableAt uint64 `json:"executableAt"`
+	bridgeReadPointResult
 }
 
 func bridgeLockToResult(v core.BridgeLockView) bridgeLockResult {
-	return bridgeLockResult{ID: v.ID, Sender: v.Sender, AmountWei: weiOrZero(v.AmountWei), DestChain: v.DestChain, Dest: v.Dest, Height: v.Height}
+	return bridgeLockResult{ID: v.ID, Sender: v.Sender, AmountWei: weiOrZero(v.AmountWei), DestChain: v.DestChain, Dest: v.Dest, Height: v.Height, Token: v.Token}
 }
 
 // bridgeUintParam reads one JSON number or decimal string as an unsigned integer (an id or a count).
@@ -69,7 +92,7 @@ func (s *Server) handleBridgeGetLock(w http.ResponseWriter, _ *http.Request, req
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "lockId must be a positive integer", nil)
 		return
 	}
-	view, err := s.node.BridgeLock(id)
+	view, point, err := s.node.BridgeLockAt(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, req.ID, codeServerError, "failed to read the lock", err.Error())
 		return
@@ -78,7 +101,7 @@ func (s *Server) handleBridgeGetLock(w http.ResponseWriter, _ *http.Request, req
 		writeError(w, http.StatusNotFound, req.ID, codeInvalidParams, "no such lock", nil)
 		return
 	}
-	writeResult(w, req.ID, bridgeLockToResult(*view))
+	writeResult(w, req.ID, bridgeLockReadResult{bridgeLockResult: bridgeLockToResult(*view), bridgeReadPointResult: readPointResult(point)})
 }
 
 // handleBridgeListLocks answers bridge_listLocks: params [] or [afterId] or [afterId, limit].
@@ -108,12 +131,12 @@ func (s *Server) handleBridgeListLocks(w http.ResponseWriter, _ *http.Request, r
 		}
 		limit = int(v)
 	}
-	locks, last, err := s.node.BridgeLocksAfter(after, limit)
+	locks, last, point, err := s.node.BridgeLocksAfterAt(after, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, req.ID, codeServerError, "failed to list the locks", err.Error())
 		return
 	}
-	out := bridgeLocksResult{Locks: make([]bridgeLockResult, 0, len(locks)), LastLockID: last}
+	out := bridgeLocksResult{Locks: make([]bridgeLockResult, 0, len(locks)), LastLockID: last, bridgeReadPointResult: readPointResult(point)}
 	for _, l := range locks {
 		out.Locks = append(out.Locks, bridgeLockToResult(l))
 	}
@@ -137,13 +160,13 @@ func (s *Server) handleBridgeGetRelease(w http.ResponseWriter, _ *http.Request, 
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "burnId must be 1 to 64 bytes of hex", nil)
 		return
 	}
-	view, err := s.node.BridgeRelease(id)
+	view, point, err := s.node.BridgeReleaseAt(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, req.ID, codeServerError, "failed to read the release", err.Error())
 		return
 	}
 	writeResult(w, req.ID, bridgeReleaseResult{
 		BurnID: view.BurnID, Status: view.Status, Recipient: view.Recipient, AmountWei: weiOrZero(view.AmountWei),
-		Height: view.Height, ExecutableAt: view.ExecutableAt,
+		Height: view.Height, ExecutableAt: view.ExecutableAt, bridgeReadPointResult: readPointResult(point),
 	})
 }

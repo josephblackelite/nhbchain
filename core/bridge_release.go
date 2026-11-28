@@ -196,13 +196,15 @@ func (sp *StateProcessor) applyBridgeReleaseTransaction(tx *types.Transaction, s
 		return sp.bridgeSignedRelease(payload, params, height, sender)
 	case BridgeOpExecute:
 		return sp.bridgeExecuteRelease(payload, height, sender)
-	case BridgeOpCancel, BridgeOpPause, BridgeOpUnpause:
+	case BridgeOpCancel, BridgeOpPause, BridgeOpUnpause, BridgeOpReinstate:
 		if !bytes.Equal(sender, params.Guardian[:]) {
 			return ErrBridgeNotGuardian
 		}
 		switch payload.Op {
 		case BridgeOpCancel:
 			return sp.bridgeCancelRelease(payload, sender)
+		case BridgeOpReinstate:
+			return sp.bridgeReinstateRelease(payload, params, height, sender)
 		default:
 			return sp.bridgeSetPaused(payload.Op == BridgeOpPause, height, sender)
 		}
@@ -382,6 +384,92 @@ func (sp *StateProcessor) bridgeExecuteRelease(payload bridgeReleasePayload, hei
 	if err := sp.bridgePay(manager, totals, payload.BurnID, pend.Recipient, pend.Amount, true); err != nil {
 		return err
 	}
+	return sp.incrementNativeAccountNonce(sender)
+}
+
+// bridgeReinstateRelease puts a release that the guardian cancelled back into waiting (PL-BC-P, outside review 4, H7). A
+// cancellation is a brake: it keeps the burn id spent so that a compromised quorum of signers cannot send the same release
+// again. But an honest guardian that finds a false alarm had no way back, and the holder had already burned the tokens. Only the
+// guardian may reinstate (the caller checks), and what comes back is exactly what the quorum signed: the same recipient and the
+// same amount, read from the cancelled record, never from the transaction. It is treated as a NEW release for every limit:
+// the amount must be within the per-release maximum now in force, must fit the current window (it is counted there, in
+// addition to the window it was first queued in: over-counting is the safe direction), must be covered by what is locked and not
+// released or already spoken for, and waits the delay now in force before anyone may execute it. The guardian may cancel it
+// again. While the bridge is paused nothing is reinstated, as nothing is released.
+func (sp *StateProcessor) bridgeReinstateRelease(payload bridgeReleasePayload, params *BridgeParams, height uint64, sender []byte) error {
+	if err := bridgeBurnIDOK(payload.BurnID); err != nil {
+		return err
+	}
+	manager := nhbstate.NewManager(sp.Trie)
+	if pause, err := loadBridgePause(manager); err != nil {
+		return err
+	} else if pause.Paused {
+		return ErrBridgePaused
+	}
+	var rel bridgeReleaseRecord
+	if found, err := manager.KVGet(bridgeReleaseKey(payload.BurnID), &rel); err != nil {
+		return err
+	} else if !found || rel.Status != bridgeStatusCancelled {
+		return ErrBridgeNotCancelled
+	}
+	amount := rel.Amount
+	if amount == nil || amount.Sign() <= 0 || len(rel.Recipient) != 20 {
+		return fmt.Errorf("bridge: the cancelled record of burn id %x is damaged", payload.BurnID)
+	}
+	escrowAddr := bridgeEscrowAddress()
+	if sp.bridgeIsAdminWallet(rel.Recipient) || bytes.Equal(rel.Recipient, escrowAddr) {
+		return ErrBridgeAdminWallet
+	}
+	if amount.Cmp(params.MaxReleaseWei) > 0 {
+		return ErrBridgeAboveMaxRelease
+	}
+	used, err := loadBridgeWindowUsed(manager, params.WindowBlocks, height)
+	if err != nil {
+		return err
+	}
+	if new(big.Int).Add(used, amount).Cmp(params.WindowCapWei) > 0 {
+		return ErrBridgeWindowCap
+	}
+	totals, err := loadBridgeTotals(manager)
+	if err != nil {
+		return err
+	}
+	escrow, err := sp.getAccount(escrowAddr)
+	if err != nil {
+		return err
+	}
+	if znhbBalanceOf(escrow).Cmp(amount) < 0 {
+		return ErrBridgeEscrowShort
+	}
+	free := new(big.Int).Sub(new(big.Int).Sub(totals.Locked, totals.Released), totals.Pending)
+	if free.Cmp(amount) < 0 {
+		return ErrBridgeEscrowShort
+	}
+
+	// Everything is checked; now write: the window, the cancelled record out, the waiting release in, the totals, the event.
+	if err := manager.KVPut(bridgeWindowKey(params.WindowBlocks, height/params.WindowBlocks), bridgeWindowRecord{Used: new(big.Int).Add(used, amount)}); err != nil {
+		return err
+	}
+	if err := manager.KVDelete(bridgeReleaseKey(payload.BurnID)); err != nil {
+		return err
+	}
+	pend := bridgePendingRecord{
+		Recipient: append([]byte(nil), rel.Recipient...), Amount: new(big.Int).Set(amount),
+		QueuedAt: height, ExecutableAt: height + params.DelayBlocks,
+	}
+	if err := manager.KVPut(bridgePendingKey(payload.BurnID), pend); err != nil {
+		return err
+	}
+	totals.Pending = new(big.Int).Add(totals.Pending, amount)
+	if err := manager.KVPut([]byte("bridge/totals"), totals); err != nil {
+		return err
+	}
+	sp.bridgeEvent("bridge.release.reinstated", map[string]string{
+		"burnId":       hex.EncodeToString(payload.BurnID),
+		"recipient":    bridgeAddrString(rel.Recipient),
+		"amountWei":    amount.String(),
+		"executableAt": strconv.FormatUint(pend.ExecutableAt, 10),
+	})
 	return sp.incrementNativeAccountNonce(sender)
 }
 

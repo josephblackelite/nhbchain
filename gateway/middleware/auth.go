@@ -109,12 +109,27 @@ func ScopesFromContext(ctx context.Context) ([]string, bool) {
 }
 
 func (a *Authenticator) isOptional(path string) bool {
-	for _, prefix := range a.cfg.OptionalPaths {
-		if strings.HasPrefix(path, prefix) {
+	for _, entry := range a.cfg.OptionalPaths {
+		if pathUnderEntry(path, entry) {
 			return true
 		}
 	}
 	return false
+}
+
+// pathUnderEntry reports whether path is the entry itself or lies below it on a path-segment boundary: the entry
+// /v1/lending/markets covers /v1/lending/markets and /v1/lending/markets/get but not /v1/lending/marketsXYZ. A plain
+// string prefix also exempted every longer name that merely began with the entry (ledger PL-EXT-104 point 18, report of
+// Khasbi Maulana). An entry that ends with a slash is a directory and covers everything below it, as before; an empty entry
+// covers nothing (configuration refuses one, and the old test would have exempted every path).
+func pathUnderEntry(path, entry string) bool {
+	if entry == "" || !strings.HasPrefix(path, entry) {
+		return false
+	}
+	if len(path) == len(entry) || strings.HasSuffix(entry, "/") {
+		return true
+	}
+	return path[len(entry)] == '/'
 }
 
 func (a *Authenticator) parseToken(tokenString string) (jwt.MapClaims, error) {

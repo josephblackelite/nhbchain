@@ -3,6 +3,7 @@ package rpc
 import (
 	"encoding/json"
 	"log/slog"
+	"math"
 	"math/big"
 	"net/http"
 	"sort"
@@ -355,9 +356,16 @@ func (s *Server) handleGetOwnerWalletStats(w http.ResponseWriter, _ *http.Reques
 	})
 }
 
+// handleGetSlashingEvents backs nhb_getSlashingEvents. The answer is every penalty
+// event the node's log holds, as before, but the log is filtered BEFORE anything
+// is copied: Node.Events() deep-copied every retained
+// event (up to 120,000) for each anonymous call and the answer was usually empty,
+// so the cost of a call followed the size of the log and not the size of the
+// answer (ledger PL-EXT-107, the same cause as escrow_listEvents, PL-EXT-78). The
+// prefix match also admits a longer type name, which the exact check below drops.
 func (s *Server) handleGetSlashingEvents(w http.ResponseWriter, _ *http.Request, req *RPCRequest) {
 	slashingEvents := make([]map[string]string, 0)
-	for _, evt := range s.node.Events() {
+	for _, evt := range s.node.EventsMatching(events.TypePotsoPenaltyApplied, math.MaxInt) {
 		if evt.Type != events.TypePotsoPenaltyApplied {
 			continue
 		}

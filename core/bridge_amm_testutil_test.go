@@ -150,7 +150,20 @@ func (f *bcFixture) defaultParams(from uint64) BridgeParams {
 	p.MaxReleaseWei = wei(1_000)
 	p.WindowBlocks = 1_000
 	p.WindowCapWei = wei(5_000)
+	p.Destinations = bridgeTestDestinations()
+	p.AnyLockSender = true // the default test bridge lets every address lock; the sender-list tests narrow it
 	return p
+}
+
+// bridgeTestToken and bridgeTestToken2 are the token contracts of the two destinations the fixture serves.
+var (
+	bridgeTestToken  = [20]byte{0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22}
+	bridgeTestToken2 = [20]byte{0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33}
+)
+
+// bridgeTestDestinations are the chains the fixture's bridge serves: the one the tests lock to and the one the read tests use.
+func bridgeTestDestinations() []BridgeDestination {
+	return []BridgeDestination{{Chain: bridgeTestChain, Token: bridgeTestToken}, {Chain: "eip155:84532", Token: bridgeTestToken2}}
 }
 
 // setParams replaces the bridge's rules with the defaults changed by mutate (one entry, in force from height 100).
@@ -170,6 +183,8 @@ func testBridgeParams(from uint64) BridgeParams {
 		p.Signers = append(p.Signers, a)
 	}
 	p.Guardian[19] = 0x99
+	p.Destinations = bridgeTestDestinations()
+	p.AnyLockSender = true
 	return p
 }
 
