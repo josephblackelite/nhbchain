@@ -50,6 +50,8 @@ EpochSettlementFailsafeActivationHeight = 2770000
 SaleReferenceActivationHeight = 0
 SaleReferenceMaxAgeSeconds = 0
 SaleReferenceMaxStepBps = 0
+ZNHBCurveScaleActivationHeight = 0
+ZNHBCurveScaleFactor = 0
 
 # The node terminates TLS for the RPC and requires client certificates. These
 # keys must stay above the first table header: below one they belong to that
@@ -272,7 +274,7 @@ ServerName = "p2pd.internal"
   # both live validators run with. A chain rule: the same values on every validator, the height above the chain tip,
   # restarting all of them together.
   BridgeActivationHeight = 0
-  # One lock may not exceed this many ZNHB wei (decimal string). Empty = no cap.
+  # One lock may not exceed this many ZNHB wei (decimal string). REQUIRED once the bridge is activated and above zero: a bridge with no cap, or a cap of zero, does not start (it must not exceed the token's mint window, the relayer's per-transaction cap or any approver's maximum mint).
   MaxLockZNHBWei = ""
   # Stage 1 of the bridge trust plan: no single key releases ZNHB. Required once the bridge is activated; the node
   # refuses to start with an activated bridge and a missing or inconsistent value below.
@@ -289,7 +291,15 @@ ServerName = "p2pd.internal"
   # A release above DelayAboveZNHBWei waits DelayBlocks blocks before anyone can execute it; the guardian may cancel it meanwhile. Empty / 0 = no waiting.
   DelayAboveZNHBWei = ""
   DelayBlocks = 0
-  # Signers, guardian and limits can be replaced from a later height, one [[bridge.Rotations]] table per replacement (FromHeight above the one before, every value given again):
+  # Who may lock ZNHB (owner's order of 2026-11-26): the addresses (nhb1...) on LockSenders, or everybody when AnyLockSender = true; a lock from anyone else is refused before the sender is debited. Required once the bridge is activated: exactly one of the two (a list of 1 to 256 addresses without repeats, or AnyLockSender = true with no list), so an empty list never means "anyone". Not set on the live validators (an empty list written here would not hash like an unset one): LockSenders = []
+  # Keep both keys ABOVE the [[bridge.Destinations]] tables (a key written after a table belongs to that table).
+  # AnyLockSender = false
+  # The outside chains the bridge serves, each with the wrapped token contract on it (ledger PL-BC-P, review 4): a lock to any other chain is refused before the sender is debited, and a lock records the token of its chain.
+  # Required once the bridge is activated: at least one, at most 32; Chain is eip155:<id> and listed once, Token is a 0x address of 20 bytes that is not zero. Not set on the live validators. One table per chain:
+  # [[bridge.Destinations]]
+  #   Chain = "eip155:8453"
+  #   Token = "0x0000000000000000000000000000000000000000"
+  # Signers, guardian, limits and destinations can be replaced from a later height, one [[bridge.Rotations]] table per replacement (FromHeight above the one before, every value given again, destinations as [[bridge.Rotations.Destinations]] tables after it):
   # [[bridge.Rotations]]
   #   FromHeight = 0
   #   Signers = []
@@ -300,6 +310,8 @@ ServerName = "p2pd.internal"
   #   WindowCapZNHBWei = ""
   #   DelayAboveZNHBWei = ""
   #   DelayBlocks = 0
+  #   LockSenders = []      # or AnyLockSender = true; each rotation gives its own, nothing is inherited
+  #   AnyLockSender = false
 
 [amm]
   # The native ZNHB/NHB constant-product pool (ledger PL-BC-B). Protocol-owned liquidity: only LiquidityProvider adds or

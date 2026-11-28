@@ -2,7 +2,7 @@
 
 *Last updated: 2026-11-20.*
 
-This page lists the researchers who have reported to us through the [bug bounty program](bug-bounty.md) and where their reports stand. It is updated each time we finish a round of triage. It names a researcher only when they have told us how they want to be credited; everyone else is listed without a name. Credits are on the [acknowledgments page](acknowledgments.md).
+This page lists the researchers who have reported to us through the [bug bounty program](bug-bounty.md) and where their reports stand. It is updated each time we finish a round of triage. It names a researcher only when they have told us how they want to be credited; everyone else is listed without a name. Credits are on the [acknowledgments page](acknowledgments.md). Each closed report, with its researcher and what was done, is on the [closed reports page](bounty-closed-reports.md).
 
 We do not publish what a report is about while any part of it is still being worked on, and we do not say which reports in a researcher's batch are confirmed and which are not. Reward amounts and disclosure timelines are handled privately with each researcher under our [disclosure policy](disclosure.md).
 

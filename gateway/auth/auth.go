@@ -164,11 +164,7 @@ func (a *Authenticator) authenticate(r *http.Request, body []byte, read bool) (*
 		return nil, fmt.Errorf("invalid timestamp: %w", err)
 	}
 	now := a.nowFn().UTC()
-	skew := now.Sub(ts)
-	if skew < 0 {
-		skew = -skew
-	}
-	if a.allowedTimestampSkew > 0 && skew > a.allowedTimestampSkew {
+	if timestampOutsideSkew(now, ts, a.allowedTimestampSkew) {
 		return nil, fmt.Errorf("timestamp outside allowed skew of %s", a.allowedTimestampSkew)
 	}
 	nonce := strings.TrimSpace(r.Header.Get(HeaderNonce))
@@ -229,6 +225,13 @@ func (a *Authenticator) HydrateNonces(ctx context.Context, cutoff time.Time) err
 
 func (a *Authenticator) registerNonce(ctx context.Context, apiKey, timestamp, nonce string, now time.Time) (bool, error) {
 	cache := a.nonceStore(apiKey)
+	// The check and the record below are several steps (the cache, then the
+	// persistent store, then the cache again), and the persistent store need not
+	// be atomic: two copies of one request that arrive together could both pass
+	// the check. One request of a key at a time goes through them (ledger
+	// PL-EXT-111); other keys are not held up.
+	cache.registerMu.Lock()
+	defer cache.registerMu.Unlock()
 	composite := timestamp + "|" + nonce
 	if cache.Contains(composite, now) {
 		return true, nil
@@ -359,6 +362,27 @@ func ComputeSignature(secret, timestamp, nonce, method, path string, body []byte
 	return mac.Sum(nil)
 }
 
+// timestampOutsideSkew reports whether ts is further from now than allowed, in
+// either direction; an allowed skew of 0 or less means no distance check.
+func timestampOutsideSkew(now, ts time.Time, allowed time.Duration) bool {
+	if allowed <= 0 {
+		return false
+	}
+	// Sub saturates at the smallest duration once the difference passes about 292
+	// years ahead, and negating that value gives the same negative number, so the
+	// comparison below would never fire for such a timestamp (ledger PL-EXT-111).
+	skew := now.Sub(ts)
+	if skew == minDuration {
+		return true
+	}
+	if skew < 0 {
+		skew = -skew
+	}
+	return skew > allowed
+}
+
+const minDuration = time.Duration(-1 << 63)
+
 func parseUnixTimestamp(v string) (time.Time, error) {
 	secs, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	if err != nil {
@@ -370,6 +394,10 @@ func parseUnixTimestamp(v string) (time.Time, error) {
 type nonceStore struct {
 	ttl      time.Duration
 	capacity int
+
+	// registerMu is held across the whole check-and-record of one request
+	// (Authenticator.registerNonce); mu below guards only the maps.
+	registerMu sync.Mutex
 
 	mu      sync.Mutex
 	entries map[string]*list.Element

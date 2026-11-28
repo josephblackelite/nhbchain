@@ -77,6 +77,12 @@ type ValidatorSlasher struct {
 	// changes what a slash leaves behind, so it is switched on only from an
 	// activation height (core.ValidatorRules.SlashPendingUnbondsActivationHeight).
 	reachUnbonds bool
+	// heldOf, when set, reports the part of an account's locked balance that pending
+	// point-of-sale authorizations hold (PL-EXT-94). The slasher never forfeits that part:
+	// it is the payer's money reserved for a merchant, not the validator's bond. Off by
+	// default (nil): it changes what a slash takes, so it is switched on only from an
+	// activation height (core.ValidatorRules.SlashSparesPOSHoldsActivationHeight).
+	heldOf func(addr [20]byte) (*big.Int, error)
 }
 
 // Ensure ValidatorSlasher implements Slasher
@@ -95,6 +101,22 @@ func NewValidatorSlasher(mgr *state.Manager, treasury [20]byte) *ValidatorSlashe
 func (s *ValidatorSlasher) ReachingPendingUnbonds() *ValidatorSlasher {
 	c := *s
 	c.reachUnbonds = true
+	return &c
+}
+
+// SparingPendingHolds returns a copy of the slasher that leaves the part of an offender's
+// locked balance that pending point-of-sale authorizations hold where it is (PL-EXT-94).
+// held reports that part for an address (the lifecycle's PendingHeld). Authorize moves the
+// payer's liquid ZNHB into LockedZNHB, so a validator that is also a payer carries its
+// holds in the same balance as its bond, and a slash of the whole stake used to forfeit
+// the holds along with the bond: the merchant's capture, the payer's void and the expiry
+// sweep then refused with a locked balance below the holds, and the stake fell below what
+// was delegated in. A held amount above the locked balance counts as all of it. A failed
+// read of the holds fails the slash, so the evidence is not spent on a guess. The receiver
+// is not changed.
+func (s *ValidatorSlasher) SparingPendingHolds(held func(addr [20]byte) (*big.Int, error)) *ValidatorSlasher {
+	c := *s
+	c.heldOf = held
 	return &c
 }
 
@@ -134,8 +156,21 @@ func (s *ValidatorSlasher) SlashApplied(addr [20]byte, amount *big.Int) (*big.In
 	if account.Stake != nil && account.Stake.Sign() > 0 && account.Stake.Cmp(penalty) < 0 {
 		penalty.Set(account.Stake)
 	}
-	if account.LockedZNHB.Cmp(penalty) < 0 {
-		penalty.Set(account.LockedZNHB)
+	forfeitable := account.LockedZNHB
+	if s.heldOf != nil {
+		held, err := s.heldOf(addr)
+		if err != nil {
+			return nil, err
+		}
+		if held != nil && held.Sign() > 0 {
+			forfeitable = new(big.Int).Sub(account.LockedZNHB, held)
+			if forfeitable.Sign() < 0 {
+				forfeitable = big.NewInt(0)
+			}
+		}
+	}
+	if forfeitable.Cmp(penalty) < 0 {
+		penalty.Set(forfeitable)
 	}
 	account.LockedZNHB.Sub(account.LockedZNHB, penalty)
 

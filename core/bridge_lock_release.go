@@ -37,6 +37,13 @@ var (
 	// ErrBridgeAdminWallet: the admin wallet may neither lock nor receive a release (ZNHB leaves it only through the
 	// curve or the swap-voucher path). Pruned.
 	ErrBridgeAdminWallet = errors.New("bridge: the admin wallet cannot use the bridge")
+	// ErrBridgeDestinationNotServed: the lock names a chain the bridge's rules in force do not serve (PL-BC-P, review 4,
+	// H1): refused before the sender is debited. A rotation could add the chain later, so skipped, not pruned.
+	ErrBridgeDestinationNotServed = errors.New("bridge: the destination chain is not served by the bridge")
+	// ErrBridgeSenderNotAllowed: the sender is not on the rules' list of lock senders and the rules do not open the bridge to
+	// every address (owner's order of 2026-11-26): refused before the sender is debited, so ZNHB that no relayer accepts is
+	// never locked. A rotation could add the sender later, so skipped, not pruned.
+	ErrBridgeSenderNotAllowed = errors.New("bridge: the sender is not allowed to lock under the bridge's rules")
 	// ErrBridgeAboveMax: the lock is above BridgeConfig.MaxLockZNHBWei. A chain rule that does not change; pruned.
 	ErrBridgeAboveMax = errors.New("bridge: the amount is above the per-lock cap")
 	// ErrBridgeNotGuardian: a pause, an unpause or a cancel from anyone but the guardian in force. Pruned.
@@ -54,6 +61,9 @@ var (
 	ErrBridgeWindowCap = errors.New("bridge: the release would exceed the cap for this window")
 	// ErrBridgeNotPending: no release is waiting under this burn id. Skipped: it may be queued by a later transaction.
 	ErrBridgeNotPending = errors.New("bridge: no release is waiting under this burn id")
+	// ErrBridgeNotCancelled: no CANCELLED release is on record under this burn id, so there is nothing to reinstate.
+	// Skipped: the cancel may come in a later transaction.
+	ErrBridgeNotCancelled = errors.New("bridge: no cancelled release is on record under this burn id")
 	// ErrBridgeNotYet: the waiting release cannot be executed before its height. Skipped.
 	ErrBridgeNotYet = errors.New("bridge: the waiting release cannot be executed yet")
 	// ErrBridgeInsufficientBalance: the sender holds less ZNHB than it locks. A balance can grow, so skipped.
@@ -72,7 +82,7 @@ type bridgeLockPayload struct {
 	Dest      string
 }
 
-// Operations of a TxTypeBridgeRelease. One transaction type carries all five so the transaction registry, the mempool
+// Operations of a TxTypeBridgeRelease. One transaction type carries all six so the transaction registry, the mempool
 // classes and the poison matrix stay as they were; who may send which is checked per operation.
 const (
 	BridgeOpRelease uint8 = 0 // anyone sends it; the signatures are what authorizes it
@@ -80,6 +90,9 @@ const (
 	BridgeOpCancel  uint8 = 2 // the guardian only
 	BridgeOpPause   uint8 = 3 // the guardian only
 	BridgeOpUnpause uint8 = 4 // the guardian only
+	// BridgeOpReinstate puts a release that the guardian cancelled back into waiting, with a fresh delay (PL-BC-P, review 4,
+	// H7). The guardian only: a quorum of signers must not be able to undo the guardian's brake.
+	BridgeOpReinstate uint8 = 5
 )
 
 type bridgeReleasePayload struct {
@@ -103,6 +116,9 @@ type bridgeLockRecord struct {
 	DestChain string
 	Dest      string
 	Height    uint64
+	// Token is the wrapped token contract on DestChain that the rules in force named when the lock was made (PL-BC-P,
+	// review 4, H3), 20 bytes; a record from before that was written has none.
+	Token []byte `rlp:"optional"`
 }
 
 // Release record statuses: a burn id with a record is spent whichever it is.
@@ -198,6 +214,28 @@ func (sp *StateProcessor) applyBridgeLockTransaction(tx *types.Transaction, send
 	if !bridgeDestAddrPattern.MatchString(payload.Dest) {
 		return fmt.Errorf("%w: destination must be a 0x address of 20 bytes", ErrBridgeInvalidPayload)
 	}
+	// Only a chain the rules in force serve can be locked to: a well-formed but mistyped chain would otherwise be locked
+	// and never paid, and there is no refund (PL-BC-P, review 4, H1).
+	params := sp.bridge.paramsAt(sp.blockHeight())
+	if params == nil {
+		return fmt.Errorf("%w: %d", ErrUnknownTransactionType, tx.Type)
+	}
+	served := params.destination(payload.DestChain)
+	if served == nil {
+		return fmt.Errorf("%w: %s", ErrBridgeDestinationNotServed, payload.DestChain)
+	}
+	// A destination no token can deliver to: the zero address (a standard token refuses to mint to it) and the token contract
+	// itself (a mint there can never be spent). Refused before the debit, whatever the sender (outside review of 2026-11-26, item D).
+	if dest := bridgeDestBytes(payload.Dest); dest == ([20]byte{}) {
+		return fmt.Errorf("%w: the destination is the zero address", ErrBridgeInvalidPayload)
+	} else if dest == served.Token {
+		return fmt.Errorf("%w: the destination is the token contract itself", ErrBridgeInvalidPayload)
+	}
+	// Only a sender the rules in force allow can lock: a deposit from anyone else would be refused by every relayer and could
+	// not be paid, and there is no refund (outside review of 2026-11-26, R5-11 and R5-4(c); owner's order).
+	if !params.senderMayLock(sender) {
+		return ErrBridgeSenderNotAllowed
+	}
 	if tx.Value == nil || tx.Value.Sign() <= 0 {
 		return fmt.Errorf("%w: the amount must be positive", ErrBridgeInvalidPayload)
 	}
@@ -244,7 +282,7 @@ func (sp *StateProcessor) applyBridgeLockTransaction(tx *types.Transaction, send
 		return err
 	}
 	seq++
-	record := bridgeLockRecord{Sender: append([]byte(nil), sender...), Amount: new(big.Int).Set(tx.Value), DestChain: payload.DestChain, Dest: strings.ToLower(payload.Dest), Height: sp.blockHeight()}
+	record := bridgeLockRecord{Sender: append([]byte(nil), sender...), Amount: new(big.Int).Set(tx.Value), DestChain: payload.DestChain, Dest: strings.ToLower(payload.Dest), Height: sp.blockHeight(), Token: append([]byte(nil), served.Token[:]...)}
 	if err := manager.KVPut(bridgeLockKey(seq), record); err != nil {
 		return err
 	}
@@ -261,8 +299,19 @@ func (sp *StateProcessor) applyBridgeLockTransaction(tx *types.Transaction, send
 		"amountWei": tx.Value.String(),
 		"destChain": record.DestChain,
 		"dest":      record.Dest,
+		"token":     "0x" + hex.EncodeToString(record.Token),
 	})
 	return sp.incrementNativeAccountNonce(sender)
+}
+
+// bridgeDestBytes is the 20 bytes of a destination address that already matched bridgeDestAddrPattern.
+func bridgeDestBytes(dest string) [20]byte {
+	var out [20]byte
+	raw, err := hex.DecodeString(dest[2:])
+	if err == nil && len(raw) == len(out) {
+		copy(out[:], raw)
+	}
+	return out
 }
 
 // BridgeStatusView is what the read-only bridge_getStatus call reports. It is the escrow proof: the escrow holds
@@ -294,6 +343,18 @@ type BridgeStatusView struct {
 	DelayAboveWei *big.Int // nil = releases do not wait
 	DelayBlocks   uint64
 	NextRotation  uint64 // the height of the next scheduled rotation, 0 = none
+	// Destinations are the outside chains served at this height, each with the token contract on it.
+	Destinations []BridgeDestinationView
+	// LockSenders are the addresses (nhb1...) that may lock at this height, and AnyLockSender says that every address may
+	// (then the list is empty).
+	LockSenders   []string
+	AnyLockSender bool
+}
+
+// BridgeDestinationView is one served outside chain and its token contract (0x, lower case).
+type BridgeDestinationView struct {
+	Chain string
+	Token string
 }
 
 // BridgeStatus reads the bridge's totals and escrow balance. It writes nothing.
@@ -317,7 +378,7 @@ func (sp *StateProcessor) BridgeStatus() (*BridgeStatusView, error) {
 		return nil, err
 	}
 	view := &BridgeStatusView{
-		Active:           sp.bridge.ActivationHeight != 0,
+		Active:           sp.bridgeActive(),
 		ActivationHeight: sp.bridge.ActivationHeight,
 		EscrowAddress:    crypto.MustNewAddress(crypto.ZNHBPrefix, escrowAddr).String(),
 		EscrowBalanceWei: new(big.Int).Set(znhbBalanceOf(escrow)),
@@ -356,6 +417,13 @@ func (sp *StateProcessor) BridgeStatus() (*BridgeStatusView, error) {
 			view.DelayAboveWei = new(big.Int).Set(p.DelayAboveWei)
 		}
 		view.DelayBlocks = p.DelayBlocks
+		for _, d := range p.Destinations {
+			view.Destinations = append(view.Destinations, BridgeDestinationView{Chain: d.Chain, Token: "0x" + hex.EncodeToString(d.Token[:])})
+		}
+		view.AnyLockSender = p.AnyLockSender
+		for _, a := range p.LockSenders {
+			view.LockSenders = append(view.LockSenders, bridgeAddrString(a[:]))
+		}
 	}
 	return view, nil
 }

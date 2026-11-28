@@ -8,7 +8,7 @@ import (
 	"nhbchain/core/types"
 )
 
-// Admission pre-checks (ledger PL-EXT-91, a bug-bounty report, 2026-11-21).
+// Admission pre-checks (ledger PL-EXT-91, bug-bounty report of qupaxlsx, 2026-11-21).
 //
 // validateTransaction runs a full state simulation for every transaction it admits: a copy of the state, a
 // block context and an execution, with the state lock held for all of it. That used to run BEFORE the strict
@@ -67,8 +67,8 @@ func (n *Node) admissionPrecheck(tx *types.Transaction, sender []byte) error {
 }
 
 // heartbeatAdmissionWindowSeconds is how far from the node's own clock a heartbeat's timestamp may be, in
-// either direction, for the node to ADMIT it (ledger PL-EXT-71, several bug-bounty reports, one of them with
-// the cost measured, 2026-11-25).
+// either direction, for the node to ADMIT it (ledger PL-EXT-71, reports of xawraxawley, makinoken1945, ahmad
+// arifin and, with the cost measured, alianelepo "Alfa Haedar", 2026-11-25).
 //
 // applyHeartbeat accepts any signed timestamp, and rolloverEngagement then walks ONE DAY AT A TIME from the
 // account's stored day to the timestamp's day, keeping a score update (and emitting an event) for every day:
@@ -85,13 +85,13 @@ func (n *Node) admissionPrecheck(tx *types.Transaction, sender []byte) error {
 const heartbeatAdmissionWindowSeconds = 24 * 60 * 60
 
 // heartbeatDeviceIDMaxBytes is the longest device id a heartbeat may carry for the node to ADMIT it (ledger
-// PL-EXT-93, a bug-bounty report, 2026-11-25).
+// PL-EXT-93, reports of targammm10, 2026-11-25).
 //
 // applyHeartbeat copies the payload's device id, unchecked, into the engagement.heartbeat event, and the node
 // keeps the last 20,000 events in memory counted by number, not by size. The heartbeat is free, the account needs
 // no balance, and a block may carry about 600 KB, so a stream of heartbeats with a device id of several hundred
 // kilobytes each fills that log with gigabytes: the reporter measured 200 events at 204,800 bytes each and
-// projects 4.1 GB at the full ring, more than a small validator host holds in all. Real device
+// projects 4.1 GB at the full ring, and the secondary validator has about 900 MB of memory in all. Real device
 // ids (a uuid, a host name) are far under 256 bytes. This is admission only: it changes no block, rule or state
 // root, and a heartbeat already in a block is executed as before.
 const heartbeatDeviceIDMaxBytes = 256

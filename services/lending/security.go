@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -12,7 +13,41 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"nhbchain/network"
+	lendingserver "nhbchain/services/lending/server"
 )
+
+// serverConfigFor is the lending server's configuration for cfg. It carries NO API token: the clients' token is read
+// from LEND_API_TOKEN by the server's own authentication, and the secret the daemon presents to the node is never one
+// of the tokens its clients may use (ledger PL-EXT-100).
+func serverConfigFor(cfg Config, logger *slog.Logger) lendingserver.Config {
+	return lendingserver.Config{
+		TLSCertFile:      cfg.TLSCertFile,
+		TLSKeyFile:       cfg.TLSKeyFile,
+		TLSClientCAFile:  cfg.TLSClientCAFile,
+		AllowInsecure:    cfg.AllowInsecure,
+		MTLSRequired:     cfg.MTLSRequired,
+		AllowedClientCNs: cfg.AllowedClientCNs,
+		RateLimitPerMin:  cfg.RateLimitPerMin,
+		Logger:           logger,
+	}
+}
+
+// credentialSeparation refuses a configuration in which the clients' API token equals a secret the daemon uses towards
+// the node (the shared secret or the node bearer token): such a value would open both doors, so whoever is given the one
+// holds the other (ledger PL-EXT-100). An empty API token (mTLS only) is fine.
+func credentialSeparation(cfg Config, apiToken string) error {
+	api := strings.TrimSpace(apiToken)
+	if api == "" {
+		return nil
+	}
+	if secret := strings.TrimSpace(cfg.SharedSecretValue); secret != "" && api == secret {
+		return fmt.Errorf("LEND_API_TOKEN is the same value as LEND_SHARED_SECRET: the secret presented to the node must not also be a client token")
+	}
+	if bearer := strings.TrimSpace(cfg.NodeRPCToken); bearer != "" && api == bearer {
+		return fmt.Errorf("LEND_API_TOKEN is the same value as LEND_NODE_RPC_TOKEN: the node credential must not also be a client token")
+	}
+	return nil
+}
 
 func buildServerCredentials(certPath, keyPath, clientCAPath string, mtlsRequired bool) (credentials.TransportCredentials, bool, error) {
 	certPath = strings.TrimSpace(certPath)

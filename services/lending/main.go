@@ -136,20 +136,14 @@ func main() {
 	}
 	eng := engine.NewNodeAdapter(rpcClient)
 
-	srvCfg := lendingserver.Config{
-		TLSCertFile:      cfg.TLSCertFile,
-		TLSKeyFile:       cfg.TLSKeyFile,
-		TLSClientCAFile:  cfg.TLSClientCAFile,
-		AllowInsecure:    cfg.AllowInsecure,
-		MTLSRequired:     cfg.MTLSRequired,
-		AllowedClientCNs: cfg.AllowedClientCNs,
-		RateLimitPerMin:  cfg.RateLimitPerMin,
-		Logger:           logger,
+	// The secret the daemon presents to the node (LEND_SHARED_SECRET) and the token its own clients present to it
+	// (LEND_API_TOKEN) are two credentials with two jobs: one must never open the other's door (ledger PL-EXT-100).
+	apiToken := os.Getenv("LEND_API_TOKEN")
+	if err := credentialSeparation(cfg, apiToken); err != nil {
+		log.Fatalf("lendingd credentials: %v", err)
 	}
-	if token := strings.TrimSpace(cfg.SharedSecretValue); token != "" {
-		srvCfg.APITokens = append(srvCfg.APITokens, token)
-	}
-	if os.Getenv("LEND_API_TOKEN") == "" && len(srvCfg.APITokens) == 0 && !srvCfg.MTLSRequired && len(srvCfg.AllowedClientCNs) == 0 {
+	srvCfg := serverConfigFor(cfg, logger)
+	if strings.TrimSpace(apiToken) == "" && !srvCfg.MTLSRequired && len(srvCfg.AllowedClientCNs) == 0 {
 		log.Fatalf("lendingd requires an API token or mTLS configuration for authentication")
 	}
 

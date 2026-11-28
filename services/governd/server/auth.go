@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -121,7 +122,7 @@ func (a *authenticator) authenticateByToken(ctx context.Context) bool {
 	}
 	for _, header := range md.Get("authorization") {
 		if token := parseBearerToken(header); token != "" {
-			if _, exists := a.tokens[token]; exists {
+			if a.tokenKnown(token) {
 				return true
 			}
 		}
@@ -131,11 +132,23 @@ func (a *authenticator) authenticateByToken(ctx context.Context) bool {
 		if trimmed == "" {
 			continue
 		}
-		if _, exists := a.tokens[trimmed]; exists {
+		if a.tokenKnown(trimmed) {
 			return true
 		}
 	}
 	return false
+}
+
+// tokenKnown reports whether presented is one of the configured API tokens. Every configured token is compared, in
+// constant time for equal lengths and without stopping at the first match, so the time taken does not tell a caller
+// how much of a token it guessed right (ledger PL-EXT-104 point 18; a plain map lookup compares as it goes; the lending
+// daemon got the same change in PL-EXT-102).
+func (a *authenticator) tokenKnown(presented string) bool {
+	known := 0
+	for token := range a.tokens {
+		known |= subtle.ConstantTimeCompare([]byte(presented), []byte(token))
+	}
+	return known == 1
 }
 
 func (a *authenticator) authenticateByMTLS(ctx context.Context) bool {

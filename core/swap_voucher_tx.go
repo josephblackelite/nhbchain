@@ -487,7 +487,10 @@ func (sp *StateProcessor) applySwapVoucherMintTransaction(tx *types.Transaction)
 		return fmt.Errorf("swap: load cumulative sale distributed: %w", err)
 	}
 	c1 := new(big.Int).Add(c0, voucher.Amount)
-	curveParams := curve.Default()
+	// PL-BC-E: the curve this guard holds the mint to is the scaled one from
+	// ZNHBCurveScaleActivationHeight, so a voucher whose signed budget was struck at the
+	// old price is refused (slippage) after it instead of minting at a tenth of the price.
+	curveParams := sp.curveParams()
 	curveCostRat, err := curveParams.Cost(c0, c1)
 	if err != nil {
 		if errors.Is(err, curve.ErrExceedsSalePool) {

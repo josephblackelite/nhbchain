@@ -138,6 +138,12 @@ type Engine struct {
 	// the block being executed. See SetBuybackPriceGuard.
 	buybackPriceGuardFromHeight uint64
 	blockHeightFn               func() uint64
+	// stakeVotingFromHeight is the first block height at which a vote carries the voter's
+	// stake share of the POTSO weight snapshot and not its whole weight; zero means off.
+	// stakeVotingHeightFn reports the height of the block being executed (PL-EXT-39). See
+	// SetStakeVoting.
+	stakeVotingFromHeight uint64
+	stakeVotingHeightFn   func() uint64
 }
 
 // NewEngine constructs a governance engine with default no-op dependencies.
@@ -318,6 +324,28 @@ func (e *Engine) SetBuybackPriceGuard(fromHeight uint64, blockHeight func() uint
 	}
 	e.buybackPriceGuardFromHeight = fromHeight
 	e.blockHeightFn = blockHeight
+}
+
+// SetStakeVoting sets the first block height from which a vote's power is the voter's STAKE
+// share of the last POTSO weight snapshot (StoredWeightEntry.StakeShareBps, summing to 10,000
+// over the entries) instead of its whole WeightBps (70 percent stake share plus 30 percent
+// engagement share), and the function that reports the height of the block being executed.
+// A zero fromHeight, or a nil function, leaves the engine as it was at every height. A chain
+// rule: the same value on every validator (PL-EXT-39).
+func (e *Engine) SetStakeVoting(fromHeight uint64, blockHeight func() uint64) {
+	if e == nil {
+		return
+	}
+	e.stakeVotingFromHeight = fromHeight
+	e.stakeVotingHeightFn = blockHeight
+}
+
+// stakeVotingActive reports whether, in the block being executed, a vote carries the stake share.
+func (e *Engine) stakeVotingActive() bool {
+	if e == nil || e.stakeVotingFromHeight == 0 || e.stakeVotingHeightFn == nil {
+		return false
+	}
+	return e.stakeVotingHeightFn() >= e.stakeVotingFromHeight
 }
 
 // buybackPriceGuardActive reports whether, in the block being executed, a buyback
@@ -2224,10 +2252,17 @@ func (e *Engine) CastVote(proposalID uint64, voter [20]byte, choice string) erro
 		return fmt.Errorf("governance: potso snapshot unavailable")
 	}
 
+	// From GovernanceStakeVotingActivationHeight the power is the stake share alone: engagement
+	// is a share of the engaged total and costs one transaction an epoch, so a wallet with no
+	// stake could hold all of it and pass a proposal by itself (PL-EXT-39).
+	stakeOnly := e.stakeVotingActive()
 	var power uint64
 	for _, entry := range snapshot.Entries {
 		if entry.Address == voter {
 			power = entry.WeightBps
+			if stakeOnly {
+				power = entry.StakeShareBps
+			}
 			break
 		}
 	}

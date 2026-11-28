@@ -168,5 +168,10 @@ func (cfg AuthConfig) validate(tls TLSConfig) error {
 	if hasMTLS && strings.TrimSpace(tls.ClientCAPath) == "" {
 		return fmt.Errorf("mtls.allowed_common_names requires tls.client_ca to be configured")
 	}
+	// A client CA turns mutual TLS on; a certificate from it only proves who signed it, so the names must say which
+	// holders may call the service (ledger PL-EXT-102).
+	if tls.MTLSEnabled() && !hasMTLS {
+		return fmt.Errorf("tls.client_ca is set, so mtls.allowed_common_names must name the clients that may call the service")
+	}
 	return nil
 }

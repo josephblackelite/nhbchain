@@ -8,7 +8,8 @@ type BridgeConfig struct {
 	// (TxTypeBridgeLock 0x4E, TxTypeBridgeRelease 0x4F) are valid. 0 (the default) leaves the two bytes
 	// unknown transaction types at every height.
 	BridgeActivationHeight uint64 `toml:"BridgeActivationHeight"`
-	// MaxLockZNHBWei caps one lock, in ZNHB wei, as a decimal string. Empty means no cap.
+	// MaxLockZNHBWei caps one lock, in ZNHB wei, as a decimal string. Required once the bridge is activated, and above zero: the
+	// node refuses to start with no cap or a cap of zero (outside review of 2026-11-26).
 	MaxLockZNHBWei string `toml:"MaxLockZNHBWei"`
 
 	// Stage 1 hardening (ledger PL-BC-C, bridge trust plan): no single key can release ZNHB. The values below are the
@@ -34,22 +35,48 @@ type BridgeConfig struct {
 	// execute it; the guardian may cancel it meanwhile. Empty / 0 = no waiting. Set together or not at all.
 	DelayAboveZNHBWei string `toml:"DelayAboveZNHBWei"`
 	DelayBlocks       uint64 `toml:"DelayBlocks"`
-	// Rotations replace the five groups above from FromHeight on. Each needs a FromHeight above the activation height
+	// Destinations are the outside chains the bridge serves, each bound to the token contract on it (ledger PL-BC-P, outside
+	// review 4, H1 and H3). A lock to any other chain is refused BEFORE the sender is debited, so a mistyped chain cannot
+	// lock ZNHB that no relayer will ever pay, and the lock records the token contract it was made for, so a replacement
+	// contract on the same chain is told apart from the old one. Required once the bridge is activated, at least one.
+	Destinations []BridgeDestinationConfig `toml:"Destinations"`
+	// LockSenders are the addresses (nhb1...) that may lock ZNHB into the bridge while these rules are in force; a lock
+	// from any other address is refused BEFORE the sender is debited, so ZNHB that no relayer would accept is never
+	// locked (the refused-deposit case of the outside review of 2026-11-26, R5-11 and R5-4(c); owner's order of
+	// 2026-11-26). AnyLockSender = true opens the bridge to every address instead and then LockSenders must be empty.
+	// Required once the bridge is activated: either a list (at least one, at most 256, no repeats) or AnyLockSender, never
+	// both and never neither, so an empty list can not silently mean "anyone". Put both keys BEFORE the Destinations tables
+	// in the file (a key after a table belongs to that table).
+	LockSenders   []string `toml:"LockSenders"`
+	AnyLockSender bool     `toml:"AnyLockSender"`
+	// Rotations replace the groups above from FromHeight on. Each needs a FromHeight above the activation height
 	// and above the one before, and a complete set of values (nothing is inherited).
 	Rotations []BridgeRotationConfig `toml:"Rotations"`
 }
 
-// BridgeRotationConfig is one scheduled replacement of the bridge's signers, guardian and limits.
+// BridgeDestinationConfig is one served outside chain and the token contract on it.
+type BridgeDestinationConfig struct {
+	// Chain is the chain, eip155:<id>.
+	Chain string `toml:"Chain"`
+	// Token is the address (0x, 20 bytes, not zero) of the wrapped token contract on that chain.
+	Token string `toml:"Token"`
+}
+
+// BridgeRotationConfig is one scheduled replacement of the bridge's signers, guardian, limits, destinations and lock
+// senders.
 type BridgeRotationConfig struct {
-	FromHeight        uint64   `toml:"FromHeight"`
-	Signers           []string `toml:"Signers"`
-	SignerThreshold   uint32   `toml:"SignerThreshold"`
-	Guardian          string   `toml:"Guardian"`
-	MaxReleaseZNHBWei string   `toml:"MaxReleaseZNHBWei"`
-	WindowBlocks      uint64   `toml:"WindowBlocks"`
-	WindowCapZNHBWei  string   `toml:"WindowCapZNHBWei"`
-	DelayAboveZNHBWei string   `toml:"DelayAboveZNHBWei"`
-	DelayBlocks       uint64   `toml:"DelayBlocks"`
+	FromHeight        uint64                    `toml:"FromHeight"`
+	Signers           []string                  `toml:"Signers"`
+	SignerThreshold   uint32                    `toml:"SignerThreshold"`
+	Guardian          string                    `toml:"Guardian"`
+	MaxReleaseZNHBWei string                    `toml:"MaxReleaseZNHBWei"`
+	WindowBlocks      uint64                    `toml:"WindowBlocks"`
+	WindowCapZNHBWei  string                    `toml:"WindowCapZNHBWei"`
+	DelayAboveZNHBWei string                    `toml:"DelayAboveZNHBWei"`
+	DelayBlocks       uint64                    `toml:"DelayBlocks"`
+	LockSenders       []string                  `toml:"LockSenders"`
+	AnyLockSender     bool                      `toml:"AnyLockSender"`
+	Destinations      []BridgeDestinationConfig `toml:"Destinations"`
 }
 
 // AmmConfig holds the settings of the native ZNHB/NHB constant-product pool (ledger PL-BC-B). Every value is

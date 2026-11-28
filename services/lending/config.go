@@ -84,6 +84,11 @@ func (cfg Config) Validate() error {
 	if cfg.MTLSRequired && strings.TrimSpace(cfg.TLSClientCAFile) == "" {
 		return fmt.Errorf("mtls requires a client CA file")
 	}
+	// A certificate from the client CA only proves who signed it; the names say which holders may call this service
+	// (ledger PL-EXT-102).
+	if cfg.MTLSRequired && len(cfg.AllowedClientCNs) == 0 {
+		return fmt.Errorf("mtls requires at least one allowed client common name (LEND_ALLOWED_CNS)")
+	}
 	if cfg.RateLimitPerMin < 0 {
 		return fmt.Errorf("rate limit per minute must be non-negative")
 	}

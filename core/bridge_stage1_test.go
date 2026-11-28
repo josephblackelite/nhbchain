@@ -623,6 +623,14 @@ func TestExecuteRefusesWhenTheEscrowIsShort(t *testing.T) {
 
 // ---- the settings a main refuses to start with
 
+// testConfigDestinations are the served chains of a settings file in the tests: two chains with their token contracts.
+func testConfigDestinations() []config.BridgeDestinationConfig {
+	return []config.BridgeDestinationConfig{
+		{Chain: "eip155:8453", Token: "0x2222222222222222222222222222222222222222"},
+		{Chain: "eip155:84532", Token: "0x3333333333333333333333333333333333333333"},
+	}
+}
+
 func TestBridgeRulesFromConfigRefuseEveryInconsistentValue(t *testing.T) {
 	s1, _ := configAddress(t)
 	s2, _ := configAddress(t)
@@ -637,6 +645,9 @@ func TestBridgeRulesFromConfigRefuseEveryInconsistentValue(t *testing.T) {
 		cfg.Bridge.MaxReleaseZNHBWei = "1000"
 		cfg.Bridge.WindowBlocks = 100
 		cfg.Bridge.WindowCapZNHBWei = "1000"
+		cfg.Bridge.Destinations = testConfigDestinations()
+		cfg.Bridge.AnyLockSender = true
+		cfg.Bridge.MaxLockZNHBWei = "1000"
 		return cfg
 	}
 	if _, _, err := BridgeAmmSettingsFromConfig(good()); err != nil {
@@ -667,12 +678,27 @@ func TestBridgeRulesFromConfigRefuseEveryInconsistentValue(t *testing.T) {
 			c.Bridge.DelayAboveZNHBWei = "1001"
 			c.Bridge.DelayBlocks = 10
 		}, "ever wait"},
+		"a wait threshold equal to the cap": {func(c *config.Config) {
+			c.Bridge.DelayAboveZNHBWei = "1000"
+			c.Bridge.DelayBlocks = 10
+		}, "not below"},
+		"a wait longer than the limit": {func(c *config.Config) {
+			c.Bridge.DelayAboveZNHBWei = "10"
+			c.Bridge.DelayBlocks = uint64(1)<<40 + 1
+		}, "DelayBlocks is above"},
 		"a rotation not above the activation": {func(c *config.Config) {
 			c.Bridge.Rotations = []config.BridgeRotationConfig{{FromHeight: 100}}
 		}, "not above"},
 		"an incomplete rotation": {func(c *config.Config) {
 			c.Bridge.Rotations = []config.BridgeRotationConfig{{FromHeight: 200}}
 		}, "Rotations[0]"},
+		// PL-BC-P review 4, M13: a new window length must begin where the old window ends and the new one begins.
+		"a window change not at a multiple of the old length": {func(c *config.Config) {
+			c.Bridge.Rotations = []config.BridgeRotationConfig{{FromHeight: 250, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 50, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}}
+		}, "not a multiple of both"},
+		"a window change not at a multiple of the new length": {func(c *config.Config) {
+			c.Bridge.Rotations = []config.BridgeRotationConfig{{FromHeight: 200, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 30, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}}
+		}, "not a multiple of both"},
 	} {
 		cfg := good()
 		tc.edit(cfg)
@@ -687,9 +713,16 @@ func TestBridgeRulesFromConfigRefuseEveryInconsistentValue(t *testing.T) {
 	if b, _, err := BridgeAmmSettingsFromConfig(cfg); err != nil || b.Params[0].DelayAboveWei == nil || b.Params[0].DelayAboveWei.Sign() != 0 {
 		t.Fatalf("a wait threshold of zero: %+v %v", b, err)
 	}
+	// The longest allowed wait, with a threshold one below the cap, is valid (and its sum with a height does not wrap).
+	cfg = good()
+	cfg.Bridge.DelayAboveZNHBWei = "999"
+	cfg.Bridge.DelayBlocks = uint64(1) << 40
+	if b, _, err := BridgeAmmSettingsFromConfig(cfg); err != nil || b.Params[0].DelayBlocks != uint64(1)<<40 {
+		t.Fatalf("the longest allowed wait: %+v %v", b, err)
+	}
 	// A complete rotation, and a second one that is not above the first.
 	cfg = good()
-	rot := config.BridgeRotationConfig{FromHeight: 200, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 10, WindowCapZNHBWei: "10"}
+	rot := config.BridgeRotationConfig{FromHeight: 200, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 10, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}
 	cfg.Bridge.Rotations = []config.BridgeRotationConfig{rot}
 	if b, _, err := BridgeAmmSettingsFromConfig(cfg); err != nil || len(b.Params) != 2 || b.Params[1].FromHeight != 200 || len(b.Params[1].Signers) != 2 {
 		t.Fatalf("a complete rotation: %+v %v", b, err)
@@ -697,6 +730,31 @@ func TestBridgeRulesFromConfigRefuseEveryInconsistentValue(t *testing.T) {
 	cfg.Bridge.Rotations = []config.BridgeRotationConfig{rot, rot}
 	if _, _, err := BridgeAmmSettingsFromConfig(cfg); err == nil || !strings.Contains(err.Error(), "not above") {
 		t.Fatalf("two rotations at the same height: %v", err)
+	}
+	// The same window length may rotate at any height (the window keys do not change), and a change of length at a
+	// common multiple of both is valid.
+	same := config.BridgeRotationConfig{FromHeight: 250, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 100, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}
+	cfg.Bridge.Rotations = []config.BridgeRotationConfig{same}
+	if b, _, err := BridgeAmmSettingsFromConfig(cfg); err != nil || len(b.Params) != 2 {
+		t.Fatalf("a rotation that keeps the window length, at a height inside a window: %+v %v", b, err)
+	}
+	common := config.BridgeRotationConfig{FromHeight: 300, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 50, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}
+	cfg.Bridge.Rotations = []config.BridgeRotationConfig{common}
+	if b, _, err := BridgeAmmSettingsFromConfig(cfg); err != nil || len(b.Params) != 2 || b.Params[1].WindowBlocks != 50 {
+		t.Fatalf("a window change at a multiple of both lengths: %+v %v", b, err)
+	}
+	// The check looks at the rule before each rotation, not only at the first rule set.
+	thirty := config.BridgeRotationConfig{FromHeight: 300, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 30, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}
+	twentyFive := config.BridgeRotationConfig{FromHeight: 400, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 25, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}
+	cfg.Bridge.Rotations = []config.BridgeRotationConfig{thirty, twentyFive}
+	if _, _, err := BridgeAmmSettingsFromConfig(cfg); err == nil || !strings.Contains(err.Error(), "not a multiple of both") {
+		t.Fatalf("a second window change (30 to 25 at 400, a multiple of the first length and of the new one but not of 30): %v", err)
+	}
+	// One block past a multiple of the old length is not a boundary.
+	oneBlock := config.BridgeRotationConfig{FromHeight: 201, Signers: []string{s2, s3}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10", WindowBlocks: 1, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), AnyLockSender: true}
+	cfg.Bridge.Rotations = []config.BridgeRotationConfig{oneBlock}
+	if _, _, err := BridgeAmmSettingsFromConfig(cfg); err == nil || !strings.Contains(err.Error(), "not a multiple of both") {
+		t.Fatalf("a window change one block past a multiple of the old length: %v", err)
 	}
 	// A bridge that is off ignores every bridge value, however wrong.
 	off := newTestConfigForBridge()

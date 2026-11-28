@@ -106,6 +106,21 @@ type ValidatorRules struct {
 	// what both live validators run with. See lendingDueDay.
 	LendingClosedDayClampActivationHeight uint64
 
+	// SlashSparesPOSHoldsActivationHeight (PL-EXT-94): from the height a proven
+	// double-sign forfeits only the offender's locked ZNHB that no pending point-of-sale
+	// authorization holds. Before it the slash takes the whole locked balance, holds
+	// included, so a merchant's capture, the payer's void and the expiry sweep refuse
+	// afterwards and the stake falls below what was delegated in. 0 = never, which is what
+	// both live validators run with. See ValidatorSlasher.SparingPendingHolds.
+	SlashSparesPOSHoldsActivationHeight uint64
+
+	// GovernanceStakeVotingActivationHeight (PL-EXT-39): from the height a governance vote
+	// carries the voter's stake share of the last POTSO weight snapshot (stakeShareBps)
+	// instead of its whole weight, so engagement, which costs one transaction an epoch, no
+	// longer gives voting power and a wallet with no stake cannot reach the quorum. 0 =
+	// never, which is what both live validators run with. See governance.Engine.CastVote.
+	GovernanceStakeVotingActivationHeight uint64
+
 	// SaleReferenceActivationHeight, SaleReferenceMaxAgeSeconds and
 	// SaleReferenceMaxStepBps (PL-BC-D): from the height the price of every sale from the
 	// treasury Sale Pool is the higher of the Genesis curve's cost and the latest signed
@@ -116,6 +131,13 @@ type ValidatorRules struct {
 	SaleReferenceActivationHeight uint64
 	SaleReferenceMaxAgeSeconds    uint64
 	SaleReferenceMaxStepBps       uint64
+
+	// ZNHBCurveScaleActivationHeight and ZNHBCurveScaleFactor (PL-BC-E): from the height
+	// every price of the Genesis curve is its table times the factor, exactly; what was
+	// sold, the tranche the sale is on and the Sale Pool do not move. 0 = never, which
+	// is what both live validators run with. See core/znhb_curve_scale.go.
+	ZNHBCurveScaleActivationHeight uint64
+	ZNHBCurveScaleFactor           uint64
 }
 
 // heartbeatMaxAheadSeconds is how far after the block's own time a heartbeat's timestamp may

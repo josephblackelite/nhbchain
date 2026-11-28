@@ -248,6 +248,21 @@ HeartbeatTimestampBoundActivationHeight = 0
 # validators. 0 = never. Set it identically on every validator, to a height above the
 # chain tip, restarting all of them together.
 LendingClosedDayClampActivationHeight = 0
+# First block height from which a proven double-sign forfeits only the part of the offender's
+# locked ZNHB that no pending point-of-sale authorization holds (see the
+# SlashSparesPOSHoldsActivationHeight doc comment in config/config.go). Before it the slash takes
+# the whole locked balance, holds included, as on both live validators. 0 = never. Set it
+# identically on every validator, to a height above the chain tip, restarting all of them
+# together.
+SlashSparesPOSHoldsActivationHeight = 0
+# First block height from which a governance vote carries the voter's STAKE share of the last
+# POTSO weight snapshot and no longer its whole weight, which is 70 percent stake share and
+# 30 percent engagement share (see the GovernanceStakeVotingActivationHeight doc comment in
+# config/config.go; ledger PL-EXT-39). Engagement costs one transaction an epoch, so a wallet
+# with no stake can hold all of it and pass a proposal alone; from the height it has no voting
+# power. 0 = never, which is what both live validators run with. Set it identically on every
+# validator, to a height above the chain tip, restarting all of them together.
+GovernanceStakeVotingActivationHeight = 0
 # First block height from which the signed payload of a delegated escrow create, release,
 # refund or dispute, and the decision of an arbitration quorum, must carry this network's
 # chain id as "chainId" (see the EscrowEnvelopeChainBindingActivationHeight doc comment in
@@ -391,6 +406,11 @@ SaleReferenceActivationHeight = 0
 SaleReferenceMaxAgeSeconds = 0
 # The most, in basis points, a new reference may move from a fresh previous one (0 = no bound).
 SaleReferenceMaxStepBps = 0
+# The first block from which every price of the treasury's Genesis curve is its table times
+# ZNHBCurveScaleFactor, exactly (PL-BC-E). 0 = off. When set, the factor must be 2 to 1000.
+ZNHBCurveScaleActivationHeight = 0
+# The whole number the curve's prices are multiplied by once the rule is on (10: $0.05 becomes $0.50).
+ZNHBCurveScaleFactor = 0
 ValidatorKeystorePath = "validator.keystore"
 ValidatorKMSURI = ""
 ValidatorKMSEnv = ""
@@ -627,7 +647,7 @@ ClientVersion = ""
   # both live validators run with. A chain rule: the same values on every validator, the height above the chain tip,
   # restarting all of them together.
   BridgeActivationHeight = 0
-  # One lock may not exceed this many ZNHB wei (decimal string). Empty = no cap.
+  # One lock may not exceed this many ZNHB wei (decimal string). REQUIRED once the bridge is activated and above zero: a bridge with no cap, or a cap of zero, does not start (it must not exceed the token's mint window, the relayer's per-transaction cap or any approver's maximum mint).
   MaxLockZNHBWei = ""
   # Stage 1 of the bridge trust plan: no single key releases ZNHB. Required once the bridge is activated; the node
   # refuses to start with an activated bridge and a missing or inconsistent value below.
@@ -644,7 +664,15 @@ ClientVersion = ""
   # A release above DelayAboveZNHBWei waits DelayBlocks blocks before anyone can execute it; the guardian may cancel it meanwhile. Empty / 0 = no waiting.
   DelayAboveZNHBWei = ""
   DelayBlocks = 0
-  # Signers, guardian and limits can be replaced from a later height, one [[bridge.Rotations]] table per replacement (FromHeight above the one before, every value given again):
+  # Who may lock ZNHB (owner's order of 2026-11-26): the addresses (nhb1...) on LockSenders, or everybody when AnyLockSender = true; a lock from anyone else is refused before the sender is debited. Required once the bridge is activated: exactly one of the two (a list of 1 to 256 addresses without repeats, or AnyLockSender = true with no list), so an empty list never means "anyone". Not set on the live validators (an empty list written here would not hash like an unset one): LockSenders = []
+  # Keep both keys ABOVE the [[bridge.Destinations]] tables (a key written after a table belongs to that table).
+  # AnyLockSender = false
+  # The outside chains the bridge serves, each with the wrapped token contract on it (ledger PL-BC-P, review 4): a lock to any other chain is refused before the sender is debited, and a lock records the token of its chain.
+  # Required once the bridge is activated: at least one, at most 32; Chain is eip155:<id> and listed once, Token is a 0x address of 20 bytes that is not zero. Not set on the live validators. One table per chain:
+  # [[bridge.Destinations]]
+  #   Chain = "eip155:8453"
+  #   Token = "0x0000000000000000000000000000000000000000"
+  # Signers, guardian, limits and destinations can be replaced from a later height, one [[bridge.Rotations]] table per replacement (FromHeight above the one before, every value given again, destinations as [[bridge.Rotations.Destinations]] tables after it):
   # [[bridge.Rotations]]
   #   FromHeight = 0
   #   Signers = []
@@ -655,6 +683,8 @@ ClientVersion = ""
   #   WindowCapZNHBWei = ""
   #   DelayAboveZNHBWei = ""
   #   DelayBlocks = 0
+  #   LockSenders = []      # or AnyLockSender = true; each rotation gives its own, nothing is inherited
+  #   AnyLockSender = false
 
 [amm]
   # The native ZNHB/NHB constant-product pool (ledger PL-BC-B). Protocol-owned liquidity: only LiquidityProvider adds or

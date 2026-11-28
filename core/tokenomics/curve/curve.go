@@ -86,7 +86,17 @@ type Params struct {
 	// rounding rule (see roundRatToScale) to the identical fixed inputs.
 	// Built once by NewParams/DefaultParams, never recomputed per-call.
 	prices []*big.Rat
+
+	// terminal is the price at 100% sold of a curve made by Scaled (the base curve's
+	// terminal price times the factor, exactly); nil on every other curve, which
+	// computes it from its last tranche (TerminalPrice).
+	terminal *big.Rat
 }
+
+// MaxScaleFactor is the largest factor Scaled accepts. A larger one cannot be meant:
+// the curve is a price in dollars, and a thousand times $0.05 is already $50 for the
+// first tranche.
+const MaxScaleFactor = 1000
 
 // frozenRatioNumerator / frozenRatioDenominator encode r = 20^(1/16000) as
 // an exact rational, numerator/10^50. Regenerating this constant (e.g. if
@@ -159,6 +169,9 @@ func NewParams(trancheSize *big.Int, trancheCount uint64, p0, ratio *big.Rat) Pa
 // TranchePrice(TrancheCount) is intentionally out of range (there is no
 // tranche beyond the last one to price a NEW purchase against).
 func (p Params) TerminalPrice() *big.Rat {
+	if p.terminal != nil {
+		return new(big.Rat).Set(p.terminal)
+	}
 	if p.TrancheCount == 0 {
 		return new(big.Rat).Set(p.P0)
 	}
@@ -176,10 +189,65 @@ func DefaultParams() Params {
 	return NewParams(big.NewInt(50000), 16000, big.NewRat(5, 100), ratio)
 }
 
+// Scaled returns the same curve with every price multiplied by factor, exactly: the
+// same tranches, the same ratio between one tranche and the next, the same Sale Pool,
+// and a price table that is the base table times factor with no rounding step of its
+// own, so Cost stays exactly path-independent and a purchase that crosses a tranche
+// boundary blends the same way, only at factor times the price. Factor 0 and 1 return
+// the curve unchanged; a factor above MaxScaleFactor is refused by the caller
+// (ScaleFactorValid) and is treated here as no scale at all, never as an overflow.
+//
+// It is the price of the NEXT unit sold that changes; the cumulative-sold counter, the
+// Sale Pool balance and every unit already sold are untouched, so a curve that is
+// scaled at a height continues from the same tranche it was on.
+func (p Params) Scaled(factor uint64) Params {
+	if factor <= 1 || factor > MaxScaleFactor {
+		return p
+	}
+	f := new(big.Rat).SetInt(new(big.Int).SetUint64(factor))
+	scaled := Params{
+		TrancheSize:  p.TrancheSize,
+		TrancheCount: p.TrancheCount,
+		P0:           new(big.Rat).Mul(p.P0, f),
+		Ratio:        p.Ratio,
+		prices:       make([]*big.Rat, len(p.prices)),
+		terminal:     new(big.Rat).Mul(p.TerminalPrice(), f),
+	}
+	for i, price := range p.prices {
+		scaled.prices[i] = new(big.Rat).Mul(price, f)
+	}
+	return scaled
+}
+
+// ScaleFactorValid reports whether factor is one a chain rule may name: 2 up to
+// MaxScaleFactor. (1 would change nothing and 0 is "off"; neither is a rule.)
+func ScaleFactorValid(factor uint64) bool {
+	return factor >= 2 && factor <= MaxScaleFactor
+}
+
 var (
 	defaultOnce  sync.Once
 	defaultCache Params
+
+	scaledMu    sync.Mutex
+	scaledCache = map[uint64]Params{}
 )
+
+// DefaultScaled returns a cached DefaultParams().Scaled(factor): the 16,000-entry table
+// is multiplied at most once per factor per process. A factor below 2 returns Default().
+func DefaultScaled(factor uint64) Params {
+	if factor <= 1 || factor > MaxScaleFactor {
+		return Default()
+	}
+	scaledMu.Lock()
+	defer scaledMu.Unlock()
+	if cached, ok := scaledCache[factor]; ok {
+		return cached
+	}
+	built := Default().Scaled(factor)
+	scaledCache[factor] = built
+	return built
+}
 
 // Default returns a cached instance of DefaultParams(). The 16,000-entry
 // price table is built at most once per process, regardless of how many

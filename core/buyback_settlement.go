@@ -76,7 +76,8 @@ func (sp *StateProcessor) currentZNHBCurvePrice(manager *nhbstate.Manager) (*big
 	if err != nil {
 		return nil, fmt.Errorf("buyback: load cumulative sale distributed: %w", err)
 	}
-	params := curve.Default()
+	// PL-BC-E: the curve price the buyback's highest price is taken from follows the scale.
+	params := sp.curveParams()
 	if cumulative.Cmp(params.SalePoolCapWei()) >= 0 {
 		return params.TerminalPrice(), nil
 	}

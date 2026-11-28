@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -147,7 +148,7 @@ func (s *Server) handleEscrowCreate(w http.ResponseWriter, r *http.Request) {
 	principal, err := s.authenticator.Authenticate(r, body)
 	if err != nil {
 		s.writeAuthError(w, err)
-		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, errorBody(err))
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
@@ -169,14 +170,14 @@ func (s *Server) handleEscrowCreate(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		}
 		s.writeError(w, status, cacheErr)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, cacheErr.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(cacheErr))
 		return
 	}
 
 	var req EscrowCreateRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON payload: %w", err))
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 	merchant := s.merchantSettings(principal.APIKey)
@@ -184,7 +185,7 @@ func (s *Server) handleEscrowCreate(w http.ResponseWriter, r *http.Request) {
 
 	if validationErr := validateEscrowCreate(&req); validationErr != nil {
 		s.writeError(w, http.StatusBadRequest, validationErr)
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, validationErr.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(validationErr))
 		return
 	}
 
@@ -197,7 +198,7 @@ func (s *Server) handleEscrowCreate(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusBadRequest
 		}
 		s.writeError(w, status, err)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(err))
 		return
 	}
 
@@ -208,20 +209,20 @@ func (s *Server) handleEscrowCreate(w http.ResponseWriter, r *http.Request) {
 	createPayload, createSig, sigErr := s.verifyEscrowCreateSignature(r, &req)
 	if sigErr != nil {
 		s.writeError(w, http.StatusForbidden, sigErr)
-		s.audit(r.Context(), principal, r, body, http.StatusForbidden, []byte(fmt.Sprintf(`{"error":"%s"}`, sigErr.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusForbidden, errorBody(sigErr))
 		return
 	}
 	created, err := s.node.EscrowCreate(ctx, createPayload, createSig)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err)
-		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, errorBody(err))
 		return
 	}
 
 	intent, err := s.intents.Build(req.Token, req.Amount, created.ID)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 
@@ -232,13 +233,13 @@ func (s *Server) handleEscrowCreate(w http.ResponseWriter, r *http.Request) {
 	payload, err := json.Marshal(resp)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 
 	if err := s.store.SaveIdempotency(r.Context(), principal.APIKey, key, requestHash, http.StatusCreated, payload); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 
@@ -267,7 +268,7 @@ func (s *Server) handleEscrowTransition(w http.ResponseWriter, r *http.Request, 
 	principal, err := s.authenticator.Authenticate(r, body)
 	if err != nil {
 		s.writeAuthError(w, err)
-		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, errorBody(err))
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
@@ -289,14 +290,14 @@ func (s *Server) handleEscrowTransition(w http.ResponseWriter, r *http.Request, 
 			status = http.StatusConflict
 		}
 		s.writeError(w, status, cacheErr)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, cacheErr.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(cacheErr))
 		return
 	}
 
 	var req EscrowActionRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON payload: %w", err))
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 	if strings.TrimSpace(req.EscrowID) == "" {
@@ -310,7 +311,7 @@ func (s *Server) handleEscrowTransition(w http.ResponseWriter, r *http.Request, 
 	esc, err := s.node.EscrowGet(ctx, req.EscrowID)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err)
-		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, errorBody(err))
 		return
 	}
 
@@ -319,7 +320,7 @@ func (s *Server) handleEscrowTransition(w http.ResponseWriter, r *http.Request, 
 	_, actionPayload, actionSig, sigErr := s.verifyEscrowActionSignature(r, req.EscrowID, action, req.Reason, allowed)
 	if sigErr != nil {
 		s.writeError(w, http.StatusForbidden, sigErr)
-		s.audit(r.Context(), principal, r, body, http.StatusForbidden, []byte(fmt.Sprintf(`{"error":"%s"}`, sigErr.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusForbidden, errorBody(sigErr))
 		return
 	}
 
@@ -336,7 +337,7 @@ func (s *Server) handleEscrowTransition(w http.ResponseWriter, r *http.Request, 
 	}
 	if callErr != nil {
 		s.writeError(w, http.StatusBadGateway, callErr)
-		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, []byte(fmt.Sprintf(`{"error":"%s"}`, callErr.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, errorBody(callErr))
 		return
 	}
 
@@ -346,7 +347,7 @@ func (s *Server) handleEscrowTransition(w http.ResponseWriter, r *http.Request, 
 	}
 	if err := s.store.SaveIdempotency(r.Context(), principal.APIKey, key, requestHash, http.StatusAccepted, payload); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 
@@ -403,7 +404,7 @@ func (s *Server) handleEscrowResolve(w http.ResponseWriter, r *http.Request) {
 	principal, err := s.authenticator.Authenticate(r, body)
 	if err != nil {
 		s.writeAuthError(w, err)
-		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, errorBody(err))
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
@@ -425,14 +426,14 @@ func (s *Server) handleEscrowResolve(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		}
 		s.writeError(w, status, cacheErr)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, cacheErr.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(cacheErr))
 		return
 	}
 
 	var req EscrowResolveRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON payload: %w", err))
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 	if strings.TrimSpace(req.EscrowID) == "" {
@@ -474,14 +475,14 @@ func (s *Server) handleEscrowResolve(w http.ResponseWriter, r *http.Request) {
 	if err := s.node.EscrowResolve(ctx, req.EscrowID, []byte(req.Decision), signatures); err != nil {
 		status := http.StatusBadGateway
 		s.writeError(w, status, err)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(err))
 		return
 	}
 
 	payload := []byte(`{"queued":true}`)
 	if err := s.store.SaveIdempotency(r.Context(), principal.APIKey, key, requestHash, http.StatusAccepted, payload); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 
@@ -502,7 +503,7 @@ func (s *Server) authenticateRead(w http.ResponseWriter, r *http.Request) bool {
 	principal, err := s.authenticator.AuthenticateRead(r)
 	if err != nil {
 		s.writeAuthError(w, err)
-		s.audit(r.Context(), principal, r, nil, http.StatusUnauthorized, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, nil, http.StatusUnauthorized, errorBody(err))
 		return false
 	}
 	return true
@@ -552,16 +553,32 @@ func (s *Server) writeError(w http.ResponseWriter, status int, err error) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	msg := strings.ReplaceAll(err.Error(), "\"", "'")
-	payload := fmt.Sprintf(`{"error":"%s"}`, msg)
-	_, _ = w.Write([]byte(payload))
+	_, _ = w.Write(errorBody(err))
 }
 
 func (s *Server) writeAuthError(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
-	payload := fmt.Sprintf(`{"error":"%s"}`, strings.ReplaceAll(err.Error(), "\"", "'"))
-	_, _ = w.Write([]byte(payload))
+	_, _ = w.Write(errorBody(err))
+}
+
+// errorBody is the JSON body of an error answer, {"error":"<message>"}, with the message encoded by the JSON encoder.
+// The message of an error can carry text the caller chose (a header, a field of the payload): a backslash, a newline or
+// another control character used to be copied as it came, which made the answer invalid JSON and put the caller's bytes
+// into the audit log, which receives the same body (ledger PL-EXT-104 point 18, report of Khasbi Maulana). A double quote
+// is still shown as a single quote, as before, so the text of the common messages does not change.
+func errorBody(err error) []byte {
+	msg := "error"
+	if err != nil {
+		msg = err.Error()
+	}
+	msg = strings.ReplaceAll(msg, "\"", "'")
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	// a map of strings always encodes: a byte that is not valid UTF-8 becomes U+FFFD, so there is no failure to handle
+	_ = enc.Encode(map[string]string{"error": msg})
+	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
 func (s *Server) verifyWalletSignature(r *http.Request, body []byte, resourceID string, allowed []string) (string, error) {
@@ -963,7 +980,7 @@ func (s *Server) handleCreateOffer(w http.ResponseWriter, r *http.Request) {
 	principal, err := s.authenticator.Authenticate(r, body)
 	if err != nil {
 		s.writeAuthError(w, err)
-		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, errorBody(err))
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
@@ -985,32 +1002,32 @@ func (s *Server) handleCreateOffer(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		}
 		s.writeError(w, status, cacheErr)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, cacheErr.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(cacheErr))
 		return
 	}
 
 	var req P2POfferRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON payload: %w", err))
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 	if err := validateOfferRequest(req); err != nil {
 		s.writeError(w, http.StatusBadRequest, err)
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 
 	offerID, err := generateOfferID()
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	signer, sigErr := s.verifyWalletSignature(r, body, "", []string{req.Seller})
 	if sigErr != nil {
 		s.writeError(w, http.StatusForbidden, sigErr)
-		s.audit(r.Context(), principal, r, body, http.StatusForbidden, []byte(fmt.Sprintf(`{"error":"%s"}`, sigErr.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusForbidden, errorBody(sigErr))
 		return
 	}
 	_ = signer // ensures signature validated even if we do not use return value further
@@ -1030,18 +1047,18 @@ func (s *Server) handleCreateOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.InsertOffer(r.Context(), offer); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	payload, err := json.Marshal(offer)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	if err := s.store.SaveIdempotency(r.Context(), principal.APIKey, key, requestHash, http.StatusCreated, payload); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1077,7 +1094,7 @@ func (s *Server) handleAcceptOffer(w http.ResponseWriter, r *http.Request) {
 	principal, err := s.authenticator.Authenticate(r, body)
 	if err != nil {
 		s.writeAuthError(w, err)
-		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusUnauthorized, errorBody(err))
 		return
 	}
 	key := strings.TrimSpace(r.Header.Get(headerIdempotencyKey))
@@ -1099,25 +1116,25 @@ func (s *Server) handleAcceptOffer(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		}
 		s.writeError(w, status, cacheErr)
-		s.audit(r.Context(), principal, r, body, status, []byte(fmt.Sprintf(`{"error":"%s"}`, cacheErr.Error())))
+		s.audit(r.Context(), principal, r, body, status, errorBody(cacheErr))
 		return
 	}
 
 	var req P2PAcceptRequestBody
 	if err := json.Unmarshal(body, &req); err != nil {
 		s.writeError(w, http.StatusBadRequest, fmt.Errorf("invalid JSON payload: %w", err))
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 	if err := validateAcceptRequest(req, s.nowFn()); err != nil {
 		s.writeError(w, http.StatusBadRequest, err)
-		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadRequest, errorBody(err))
 		return
 	}
 	offer, err := s.store.GetOffer(r.Context(), req.OfferID)
 	if err != nil {
 		s.writeError(w, http.StatusNotFound, err)
-		s.audit(r.Context(), principal, r, body, http.StatusNotFound, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusNotFound, errorBody(err))
 		return
 	}
 	if !offer.Active {
@@ -1128,7 +1145,7 @@ func (s *Server) handleAcceptOffer(w http.ResponseWriter, r *http.Request) {
 	signer, sigErr := s.verifyWalletSignature(r, body, offer.ID, []string{req.Buyer})
 	if sigErr != nil {
 		s.writeError(w, http.StatusForbidden, sigErr)
-		s.audit(r.Context(), principal, r, body, http.StatusForbidden, []byte(fmt.Sprintf(`{"error":"%s"}`, sigErr.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusForbidden, errorBody(sigErr))
 		return
 	}
 	_ = signer
@@ -1159,7 +1176,7 @@ func (s *Server) handleAcceptOffer(w http.ResponseWriter, r *http.Request) {
 	nodeResp, err := s.node.P2PCreateTrade(ctx, nodeReq)
 	if err != nil {
 		s.writeError(w, http.StatusBadGateway, err)
-		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusBadGateway, errorBody(err))
 		return
 	}
 	now := s.nowFn().UTC()
@@ -1180,17 +1197,17 @@ func (s *Server) handleAcceptOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.InsertTrade(r.Context(), trade); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	if err := s.store.LinkEscrowToTrade(r.Context(), nodeResp.EscrowBaseID, trade.ID); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	if err := s.store.LinkEscrowToTrade(r.Context(), nodeResp.EscrowQuoteID, trade.ID); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	respBody := map[string]interface{}{
@@ -1202,12 +1219,12 @@ func (s *Server) handleAcceptOffer(w http.ResponseWriter, r *http.Request) {
 	payload, err := json.Marshal(respBody)
 	if err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	if err := s.store.SaveIdempotency(r.Context(), principal.APIKey, key, requestHash, http.StatusCreated, payload); err != nil {
 		s.writeError(w, http.StatusInternalServerError, err)
-		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, []byte(fmt.Sprintf(`{"error":"%s"}`, err.Error())))
+		s.audit(r.Context(), principal, r, body, http.StatusInternalServerError, errorBody(err))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

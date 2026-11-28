@@ -38,6 +38,20 @@ type bridgeStatusResult struct {
 	DelayAboveWei string   `json:"delayAboveWei"`
 	DelayBlocks   uint64   `json:"delayBlocks"`
 	NextRotation  uint64   `json:"nextRotation"`
+	// Destinations are the outside chains served at this height, each with its token contract (PL-BC-P, review 4).
+	Destinations []bridgeDestinationResult `json:"destinations"`
+	// LockSenders are the addresses (nhb1...) that may lock at this height; AnyLockSender says that every address may, and
+	// then the list is empty (owner's order of 2026-11-26).
+	LockSenders   []string `json:"lockSenders"`
+	AnyLockSender bool     `json:"anyLockSender"`
+
+	// The block this answer was read from (ledger PL-BC-R6-08): see bridgeReadPointResult.
+	bridgeReadPointResult
+}
+
+type bridgeDestinationResult struct {
+	Chain string `json:"chain"`
+	Token string `json:"token"`
 }
 
 func (s *Server) handleBridgeStatus(w http.ResponseWriter, _ *http.Request, req *RPCRequest) {
@@ -45,7 +59,7 @@ func (s *Server) handleBridgeStatus(w http.ResponseWriter, _ *http.Request, req 
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "no parameters expected", nil)
 		return
 	}
-	view, err := s.node.BridgeStatus()
+	view, point, err := s.node.BridgeStatusAt()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, req.ID, codeServerError, "failed to load the bridge status", err.Error())
 		return
@@ -54,18 +68,33 @@ func (s *Server) handleBridgeStatus(w http.ResponseWriter, _ *http.Request, req 
 	if signers == nil {
 		signers = []string{}
 	}
+	destinations := make([]bridgeDestinationResult, 0, len(view.Destinations))
+	for _, d := range view.Destinations {
+		destinations = append(destinations, bridgeDestinationResult{Chain: d.Chain, Token: d.Token})
+	}
+	lockSenders := view.LockSenders
+	if lockSenders == nil {
+		lockSenders = []string{}
+	}
 	delayAbove := ""
 	if view.DelayAboveWei != nil {
 		delayAbove = view.DelayAboveWei.String()
 	}
+	// maxLockWei is "" when the chain sets no per-lock cap and the decimal cap otherwise: a cap of zero (which refuses every
+	// lock) must never read like no cap (outside review of 2026-11-26, R5-11).
+	maxLock := ""
+	if view.MaxLockWei != nil {
+		maxLock = view.MaxLockWei.String()
+	}
 	writeResult(w, req.ID, bridgeStatusResult{
 		Active: view.Active, ActivationHeight: view.ActivationHeight, EscrowAddress: view.EscrowAddress,
 		EscrowBalanceWei: weiOrZero(view.EscrowBalanceWei), LockedWei: weiOrZero(view.LockedWei), ReleasedWei: weiOrZero(view.ReleasedWei),
-		OutstandingWei: weiOrZero(view.OutstandingWei), NextLockID: view.NextLockID, MaxLockWei: weiOrZero(view.MaxLockWei),
+		OutstandingWei: weiOrZero(view.OutstandingWei), NextLockID: view.NextLockID, MaxLockWei: maxLock,
 		EscrowCovered: view.EscrowCovered, Paused: view.Paused, PendingWei: weiOrZero(view.PendingWei), Signers: signers,
 		Threshold: view.Threshold, Guardian: view.Guardian, MaxReleaseWei: weiOrZero(view.MaxReleaseWei), WindowBlocks: view.WindowBlocks,
 		WindowCapWei: weiOrZero(view.WindowCapWei), WindowUsedWei: weiOrZero(view.WindowUsedWei), DelayAboveWei: delayAbove,
-		DelayBlocks: view.DelayBlocks, NextRotation: view.NextRotation,
+		DelayBlocks: view.DelayBlocks, NextRotation: view.NextRotation, Destinations: destinations,
+		LockSenders: lockSenders, AnyLockSender: view.AnyLockSender, bridgeReadPointResult: readPointResult(point),
 	})
 }
 

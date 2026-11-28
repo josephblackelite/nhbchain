@@ -25,12 +25,20 @@ gRPC reflection is not registered.
 * The seven mutating methods (`SupplyAsset`, `WithdrawAsset`, `BorrowAsset`,
   `RepayAsset`, `DepositCollateral`, `WithdrawCollateral`, `Liquidate`) require
   authentication: an API token in the `authorization: Bearer <token>` or
-  `x-api-token` metadata, or a verified mTLS client certificate (optionally
-  restricted by allowed common names). Tokens come from the shared secret
-  (`LEND_SHARED_SECRET` / `--shared-secret`), `LEND_API_TOKEN`, or
-  `auth.api_tokens` in the YAML file. If `LEND_API_TOKEN` is set, only a token
-  matches. `services/lending` refuses to start without a token or mTLS
-  configuration.
+  `x-api-token` metadata, or a verified mTLS client certificate whose common name
+  is on the allowed list (`LEND_ALLOWED_CNS` / `auth.mtls.allowed_common_names`):
+  a client CA proves who signed a certificate, not that its holder may call the
+  service, so with mutual TLS on and no allowed name nobody is authenticated by
+  certificate and both daemons refuse to start (ledger PL-EXT-102). Tokens are
+  compared in constant time. Tokens come from `LEND_API_TOKEN` or
+  `auth.api_tokens` in the YAML file (`services/lendingd`). The standalone
+  `services/lending` takes its clients' token from `LEND_API_TOKEN` only: the
+  shared secret it presents to the node (`LEND_SHARED_SECRET` / `--shared-secret`)
+  and its node bearer token (`LEND_NODE_RPC_TOKEN`) are credentials towards the
+  node and are NOT client tokens, and it refuses to start when `LEND_API_TOKEN`
+  has the same value as either of them (ledger PL-EXT-100). If `LEND_API_TOKEN`
+  is set, only a token matches. `services/lending` refuses to start without a
+  token or mTLS configuration.
 * `GetMarket`, `ListMarkets` and `GetPosition` do not go through the
   authentication interceptor (`isMsgMethod` in `services/lending/server/auth.go`).
 * `services/lending` limits requests with `--rate-limit-per-min` /
@@ -40,7 +48,8 @@ Local plaintext example (`services/lending`):
 
 ```bash
 export LEND_ALLOW_INSECURE=true
-export LEND_SHARED_SECRET=devtoken
+export LEND_API_TOKEN=devtoken
+export LEND_SHARED_SECRET=dev-node-secret
 export LEND_NODE_RPC_URL=http://127.0.0.1:8545
 export LEND_LISTEN=127.0.0.1:9444
 go run ./services/lending

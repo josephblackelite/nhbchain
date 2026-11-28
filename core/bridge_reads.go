@@ -35,6 +35,7 @@ type BridgeLockView struct {
 	DestChain string // eip155:<id>
 	Dest      string // the 0x address on that chain, lower case as stored
 	Height    uint64 // the block the lock was applied in
+	Token     string // the 0x token contract on that chain the lock was made for (PL-BC-P, review 4, H3); empty for a record without one
 }
 
 // BridgeReleaseView is what is on record for one burn id.
@@ -63,7 +64,11 @@ func bridgeLockView(m *nhbstate.Manager, id uint64) (*BridgeLockView, error) {
 	if rec.Amount != nil {
 		amount.Set(rec.Amount)
 	}
-	return &BridgeLockView{ID: id, Sender: bridgeAddrString(rec.Sender), AmountWei: amount, DestChain: rec.DestChain, Dest: rec.Dest, Height: rec.Height}, nil
+	token := ""
+	if len(rec.Token) > 0 {
+		token = "0x" + hex.EncodeToString(rec.Token)
+	}
+	return &BridgeLockView{ID: id, Sender: bridgeAddrString(rec.Sender), AmountWei: amount, DestChain: rec.DestChain, Dest: rec.Dest, Height: rec.Height, Token: token}, nil
 }
 
 // BridgeLock reads lock id. It returns nil, nil when there is no such lock.
@@ -153,27 +158,48 @@ func (sp *StateProcessor) BridgeRelease(burnID []byte) (*BridgeReleaseView, erro
 
 // BridgeLock reads one lock of the node's current state (nil when there is none).
 func (n *Node) BridgeLock(id uint64) (*BridgeLockView, error) {
-	sp, err := n.readProcessor()
+	view, _, err := n.BridgeLockAt(id)
+	return view, err
+}
+
+// BridgeLockAt is BridgeLock together with the block it was read at.
+func (n *Node) BridgeLockAt(id uint64) (*BridgeLockView, BridgeReadPoint, error) {
+	sp, point, err := n.readProcessorPoint()
 	if err != nil {
-		return nil, err
+		return nil, point, err
 	}
-	return sp.BridgeLock(id)
+	view, err := sp.BridgeLock(id)
+	return view, point, err
 }
 
 // BridgeLocksAfter lists locks of the node's current state; see StateProcessor.BridgeLocksAfter.
 func (n *Node) BridgeLocksAfter(after uint64, limit int) ([]BridgeLockView, uint64, error) {
-	sp, err := n.readProcessor()
+	locks, last, _, err := n.BridgeLocksAfterAt(after, limit)
+	return locks, last, err
+}
+
+// BridgeLocksAfterAt is BridgeLocksAfter together with the block it was read at.
+func (n *Node) BridgeLocksAfterAt(after uint64, limit int) ([]BridgeLockView, uint64, BridgeReadPoint, error) {
+	sp, point, err := n.readProcessorPoint()
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, point, err
 	}
-	return sp.BridgeLocksAfter(after, limit)
+	locks, last, err := sp.BridgeLocksAfter(after, limit)
+	return locks, last, point, err
 }
 
 // BridgeRelease reports what is on record for a burn id in the node's current state.
 func (n *Node) BridgeRelease(burnID []byte) (*BridgeReleaseView, error) {
-	sp, err := n.readProcessor()
+	view, _, err := n.BridgeReleaseAt(burnID)
+	return view, err
+}
+
+// BridgeReleaseAt is BridgeRelease together with the block it was read at.
+func (n *Node) BridgeReleaseAt(burnID []byte) (*BridgeReleaseView, BridgeReadPoint, error) {
+	sp, point, err := n.readProcessorPoint()
 	if err != nil {
-		return nil, err
+		return nil, point, err
 	}
-	return sp.BridgeRelease(burnID)
+	view, err := sp.BridgeRelease(burnID)
+	return view, point, err
 }

@@ -16,8 +16,10 @@ an explicit opt-in in the gateway configuration. This page lists what the code r
   `/v1/consensus` and `/consensus.v1.ConsensusService`. `/healthz` and `/metrics` are separate
   handlers. The `/rpc` compatibility route has its own group (see the last section).
 * On a group that requires it, a request skips the token check only when `auth.allowAnonymous`
-  is true and the request path starts with one of the `auth.optionalPaths` entries
-  (`strings.HasPrefix` on the full path). Any other request needs
+  is true and the request path is one of the `auth.optionalPaths` entries or lies below one on a
+  path-segment boundary (the entry `/v1/lending/markets` covers `/v1/lending/markets` and
+  `/v1/lending/markets/get`, but not `/v1/lending/marketsXYZ`; an entry that ends with `/` covers
+  everything below it). Any other request needs
   `Authorization: Bearer <token>`. The token must be HMAC-signed with `auth.hmacSecret`; the
   issuer and audience are checked when `auth.issuer` and `auth.audience` are set, and the
   scope named by `auth.scopeClaim` (default `scope`) must include the route's scope

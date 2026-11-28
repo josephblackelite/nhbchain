@@ -6055,7 +6055,11 @@ func (n *Node) PotsoLeaderboard(epoch uint64, offset, limit int) (uint64, uint64
 		return target, total, []potso.StoredWeightEntry{}, nil
 	}
 	end := len(entries)
-	if limit > 0 && offset+limit < end {
+	// offset is below len(entries) here, so end-offset is positive and the
+	// comparison needs no sum: offset+limit wraps to a negative number for a
+	// limit near the largest int and would then slice with a negative bound
+	// (ledger PL-EXT-109).
+	if limit > 0 && limit < end-offset {
 		end = offset + limit
 	}
 	subset := entries[offset:end]
@@ -10244,6 +10248,29 @@ type ZNHBTokenomicsState struct {
 	// want of a fresh reference, and the reference itself. Absent, the sale is priced by the curve
 	// alone, as it always was.
 	SaleReference *ZNHBSaleReferenceState `json:"saleReference,omitempty"`
+	// CurveScale is present only on a network whose ZNHBCurveScaleActivationHeight is set
+	// (PL-BC-E): whether the curve's table is multiplied yet and by how much. CurrentTranchePrice
+	// above is already the price the NEXT block charges, scaled or not.
+	CurveScale *ZNHBCurveScaleState `json:"curveScale,omitempty"`
+}
+
+// ZNHBCurveScaleState is the scale half of the tokenomics state (PL-BC-E).
+type ZNHBCurveScaleState struct {
+	// Active is true when the rule applies to the next block.
+	Active bool `json:"active"`
+	// Factor is the setting: the whole number the curve's prices are multiplied by once active.
+	Factor uint64 `json:"factor"`
+	// ActivationHeight is the setting: the first block the rule applies to.
+	ActivationHeight uint64 `json:"activationHeight"`
+}
+
+// nextBlockHeight is the height of the block that will be built next, the one a quote or a
+// state read describes (1 when the node has no chain yet).
+func (n *Node) nextBlockHeight() uint64 {
+	if n.chain != nil {
+		return n.chain.GetHeight() + 1
+	}
+	return 1
 }
 
 // ZNHBSaleReferenceState is the reference-price half of the tokenomics state (PL-BC-D).
@@ -10333,12 +10360,23 @@ func (n *Node) GetZNHBTokenomicsState() (*ZNHBTokenomicsState, error) {
 		return nil, fmt.Errorf("load buyback accrual balance: %w", err)
 	}
 
-	params := curve.Default()
+	// PL-BC-E: the price the next block charges, the curve's table times the factor once the
+	// rule's height is reached.
+	rules := n.state.ValidatorRulesInForce()
+	nextHeight := n.nextBlockHeight()
+	params := curveParamsAt(rules, nextHeight)
 	state := &ZNHBTokenomicsState{
 		CumulativeSaleDistributed: cumulative.String(),
 		SalePoolBalanceWei:        salePool.String(),
 		RewardPoolBalanceWei:      rewardPool.String(),
 		BuybackAccrualBalanceWei:  buybackAccrual.String(),
+	}
+	if rules.ZNHBCurveScaleActivationHeight != 0 {
+		state.CurveScale = &ZNHBCurveScaleState{
+			Active:           ruleActiveAt(rules.ZNHBCurveScaleActivationHeight, nextHeight) && curve.ScaleFactorValid(rules.ZNHBCurveScaleFactor),
+			Factor:           rules.ZNHBCurveScaleFactor,
+			ActivationHeight: rules.ZNHBCurveScaleActivationHeight,
+		}
 	}
 	saleRef, err := n.saleReferenceState(manager)
 	if err != nil {
@@ -10403,7 +10441,9 @@ func (n *Node) QuoteBuyZNHB(znhbAmount *big.Int) (*ZNHBBuyQuote, error) {
 	}
 	c1 := new(big.Int).Add(c0, znhbAmount)
 
-	params := curve.Default()
+	// PL-BC-E: the curve the next block prices by, scaled once the rule's height is reached.
+	nextHeight := n.nextBlockHeight()
+	params := curveParamsAt(n.state.ValidatorRulesInForce(), nextHeight)
 	costRat, err := params.Cost(c0, c1)
 	if err != nil {
 		return nil, err
@@ -10412,10 +10452,6 @@ func (n *Node) QuoteBuyZNHB(znhbAmount *big.Int) (*ZNHBBuyQuote, error) {
 	// and the outside reference price once SaleReferenceActivationHeight has been reached.
 	// While no fresh reference exists the sale is paused and the quote says so
 	// (ErrSaleReferenceUnavailable) instead of quoting the curve.
-	nextHeight := uint64(1)
-	if n.chain != nil {
-		nextHeight = n.chain.GetHeight() + 1
-	}
 	costRat, err = saleCostAt(manager, n.state.ValidatorRulesInForce(), nextHeight, n.state.blockTimestamp(), costRat, znhbAmount)
 	if err != nil {
 		return nil, err

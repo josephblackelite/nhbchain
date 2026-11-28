@@ -115,6 +115,13 @@ type Engine struct {
 	lockedRound     int
 	validBlock      *types.Block
 	validRound      int
+	// lockUnpersisted is true, and lockUnpersistedRound is the round, when this validator saw
+	// a polka in that round but could not write the lock it implies to lockSnapshotPath (PL-EXT-98).
+	// The lock fields above were put back to what they were, and precommit sends nothing in that
+	// round until the write succeeds: a precommit rests on the lock, and a lock that a restart
+	// would lose must not be relied on. Cleared when the write succeeds and when the height moves on.
+	lockUnpersisted      bool
+	lockUnpersistedRound int
 	// lockSnapshotPath, when set via WithLockSnapshotPath, is where the
 	// lock (lockedRound/lockedBlockHash) is durably mirrored on every
 	// change; see lock_snapshot.go.
@@ -600,6 +607,13 @@ func (e *Engine) runRound() {
 		}
 	}
 
+	// propose() and prevote() above can reach a quorum on their own (a proposer that alone holds more than two thirds of the
+	// power) and commit this height; without this check the loop below would run on until its first event, and a proposal for
+	// the next height that arrived meanwhile would be taken from the channel and dropped (PL-BC-P M17, sixth review finding 24).
+	if e.roundEnded(height) {
+		return
+	}
+
 	proposalTimer := time.NewTimer(e.proposalTimeout)
 	prevoteTimer := time.NewTimer(e.prevoteTimeout)
 	precommitTimer := time.NewTimer(e.precommitTimeout)
@@ -703,13 +717,20 @@ func (e *Engine) runRound() {
 			}
 		}
 
-		e.mu.RLock()
-		committed := e.committedBlocks[height]
-		e.mu.RUnlock()
-		if committed {
+		if e.roundEnded(height) {
 			return
 		}
 	}
+}
+
+// roundEnded reports whether a round started for height is over because the height was decided: the engine has moved on from
+// it, whether by a commit inside the round (propose, prevote and precommit can each reach a quorum and commit) or outside it.
+// The height is compared as well as committedBlocks because a commit ends by syncing with the node, which forgets the
+// committed heights the node already holds, so the record alone is gone by the time the loop looks (sixth review finding 24).
+func (e *Engine) roundEnded(height uint64) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.committedBlocks[height] || e.currentState.Height != height
 }
 
 // noteCommitSeen records that a block has just committed, for waitMinBlockInterval.
@@ -927,6 +948,18 @@ func (e *Engine) HandleVote(v *SignedVote) error {
 		}
 		if len(v.Vote.BlockHash) > maxVoteHashLen {
 			return fmt.Errorf("vote block hash is %d bytes, at most %d allowed", len(v.Vote.BlockHash), maxVoteHashLen)
+		}
+		// Only the two types the engine counts (ledger PL-BC-Q item 2): a vote of any other type used to be kept under a
+		// key of its own and never counted toward either quorum, so it only took room.
+		if v.Vote.Type != Prevote && v.Vote.Type != Precommit {
+			return fmt.Errorf("vote type %d is neither a prevote nor a precommit", v.Vote.Type)
+		}
+		// Only secp256k1 votes enter the tally (sixth outside review, finding 23): the quorum certificate is built from the
+		// secp256k1 votes alone, so an Ed25519 vote counted live could make a block's certificate hold less than two thirds
+		// of the power. No validator signs with another scheme: validator addresses come from staked accounts, which sign
+		// transactions with secp256k1, and createVote only makes secp256k1 votes.
+		if v.Signature != nil && v.Signature.Scheme != SignatureSchemeSecp256k1 {
+			return fmt.Errorf("vote signature scheme %q is not accepted: votes are signed with secp256k1", v.Signature.Scheme)
 		}
 	}
 	if err := e.verifySignedVote(v); err != nil {
@@ -1285,6 +1318,15 @@ func (e *Engine) precommit() {
 	}
 	round := e.currentState.Round
 	height := e.currentState.Height
+	// PL-EXT-98: no precommit on a lock that is not on disk. Try the write again (the disk may
+	// have recovered since the polka was seen); if it still fails, send nothing this time.
+	if e.lockUnpersisted && e.lockUnpersistedRound == round {
+		rec, ok := e.polkaHistory[round]
+		if !ok || !bytes.Equal(rec.blockHash, blockHash) || e.lockedRound >= round || !e.takeLockLocked(round, rec.block, rec.blockHash, rec.votes) {
+			e.mu.Unlock()
+			return
+		}
+	}
 	e.precommitSent = true
 	e.mu.Unlock()
 
@@ -1644,39 +1686,57 @@ func (e *Engine) addVoteIfRelevant(v *SignedVote) (bool, bool, bool) {
 			e.polkaHistory[round] = polkaRecord{block: block, blockHash: hashCopy, votes: votes}
 			e.validBlock = block
 			e.validRound = round
-			e.lockedBlockHash = hashCopy
-			e.lockedRound = round
-			// NHB-AUDIT-C2: mirror the new lock to disk immediately, before
-			// this vote's caller ever acts on it (e.g. broadcasting our own
-			// prevote/precommit for this height/round) -- see
-			// lock_snapshot.go for why an atomic overwrite here is
-			// sufficient for crash safety without append-log/fsync-ordering
-			// complexity. A write failure is logged, never fatal: it only
-			// degrades this feature back to pre-NHB-AUDIT-C2 behavior for
-			// this one height, it never corrupts the in-memory lock that
-			// just took effect above.
-			//
-			// NHB-AUDIT-C2-followup: LockedBlock/PolkaVotes below persist
-			// the exact same block and votes slice just written into
-			// polkaHistory[round] above -- the liveness PERMISSION, not
-			// just the safety PROHIBITION -- so a restart that loses this
-			// in-memory polkaHistory (see the Engine struct's polkaHistory
-			// doc comment) can still recover it from disk via NewEngine
-			// instead of leaving every restarted validator holding a lock
-			// no future proposal could ever satisfy again.
-			if err := writeLockSnapshot(e.lockSnapshotPath, lockSnapshot{
-				Height:          e.currentState.Height,
-				LockedRound:     e.lockedRound,
-				LockedBlockHash: e.lockedBlockHash,
-				LockedBlock:     block,
-				PolkaVotes:      votes,
-			}); err != nil {
-				fmt.Printf("failed to write lock snapshot: %v\n", err)
-			}
+			e.takeLockLocked(round, block, hashCopy, votes)
 		}
 	}
 
 	return true, reachedPrevote, reachedPrecommit
+}
+
+// takeLockLocked locks this validator onto the block of a polka it has just seen in round and
+// mirrors the lock to disk, and reports whether it did both. Must be called with e.mu held.
+//
+// NHB-AUDIT-C2: the new lock is mirrored to disk immediately, before this vote's caller ever
+// acts on it (e.g. by broadcasting our own precommit for this height/round) -- see
+// lock_snapshot.go for why an atomic overwrite here is sufficient for crash safety without
+// append-log/fsync-ordering complexity.
+//
+// NHB-AUDIT-C2-followup: LockedBlock/PolkaVotes persist the same block and votes just written
+// into polkaHistory[round] -- the liveness PERMISSION, not just the safety PROHIBITION -- so a
+// restart that loses the in-memory polkaHistory (see the Engine struct's polkaHistory doc
+// comment) can still recover it from disk via NewEngine instead of leaving every restarted
+// validator holding a lock no future proposal could ever satisfy again.
+//
+// PL-EXT-98: a lock that could not be written is not kept. The lock goes back to what it was
+// (and what the file still says, because the write replaces the file whole or not at all), the
+// round is marked, and precommit sends nothing in it: a precommit is a promise that rests on
+// the lock, and a validator that restarted before the height committed would come back without
+// the lock and could prevote and precommit a different block in a later round. This costs
+// liveness only while the disk refuses writes; the polka itself stays remembered (polkaHistory,
+// validBlock), so the validator still re-proposes that block when its turn comes.
+func (e *Engine) takeLockLocked(round int, block *types.Block, hash []byte, votes []*SignedVote) bool {
+	previousHash, previousRound := e.lockedBlockHash, e.lockedRound
+	e.lockedBlockHash = hash
+	e.lockedRound = round
+	if err := writeLockSnapshot(e.lockSnapshotPath, lockSnapshot{
+		Height:          e.currentState.Height,
+		LockedRound:     e.lockedRound,
+		LockedBlockHash: e.lockedBlockHash,
+		LockedBlock:     block,
+		PolkaVotes:      votes,
+	}); err != nil {
+		e.lockedBlockHash, e.lockedRound = previousHash, previousRound
+		if !e.lockUnpersisted || e.lockUnpersistedRound != round {
+			fmt.Printf("failed to write lock snapshot: %v; not locking and not precommitting in round %d until it can be written\n", err, round)
+		}
+		e.lockUnpersisted, e.lockUnpersistedRound = true, round
+		return false
+	}
+	if e.lockUnpersisted && e.lockUnpersistedRound == round {
+		fmt.Printf("lock snapshot written for round %d after an earlier failure\n", round)
+	}
+	e.lockUnpersisted = false
+	return true
 }
 
 func stopTimer(t *time.Timer) {
@@ -1867,6 +1927,7 @@ func (e *Engine) resetLockStateLocked() {
 	e.lockedRound = -1
 	e.validBlock = nil
 	e.validRound = -1
+	e.lockUnpersisted = false
 	e.polkaHistory = make(map[int]polkaRecord)
 	// NHB-AUDIT-C2: overwrite the on-disk snapshot to match -- tagged with
 	// e.currentState.Height, which by the time either call site reaches
@@ -1993,7 +2054,10 @@ func (e *Engine) selectProposerIn(validatorSet map[string]*big.Int, round int) [
 		addrBytes := []byte(addrStr)
 		account, err := e.node.GetAccount(addrBytes)
 		if err != nil {
-			continue
+			// A validator whose account cannot be read is not left out: the choice would then be made among the others, and a
+			// node with a read error could pick a proposer that its peers do not (ledger PL-BC-Q item 3). No proposer is
+			// named instead, which every caller already takes as "cannot be told" (a proposal from any validator is accepted).
+			return nil
 		}
 
 		stake := account.Stake

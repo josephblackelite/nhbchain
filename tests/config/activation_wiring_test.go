@@ -49,6 +49,19 @@ func TestEveryPinnedTopLevelActivationSettingReachesBothMains(t *testing.T) {
 	}
 }
 
+// The curve scale (PL-BC-E) is a price: both validator mains stop at start-up on a height with no usable
+// factor, or a factor with no height, before they hand the rules to the node.
+func TestBothMainsRefuseAnUnusableCurveScale(t *testing.T) {
+	for _, file := range []string{"cmd/nhb/main.go", "cmd/consensusd/main.go"} {
+		text := string(readRepoFile(t, file))
+		check := strings.Index(text, "core.ValidateZNHBCurveScale(core.ValidatorRulesFromConfig(cfg))")
+		hand := strings.Index(text, "node.SetValidatorRules(core.ValidatorRulesFromConfig(cfg))")
+		if check < 0 || hand < 0 || check > hand {
+			t.Errorf("%s must call core.ValidateZNHBCurveScale on the rules before it hands them to the node (check at %d, hand-over at %d)", file, check, hand)
+		}
+	}
+}
+
 // The vote binding (PL-R5T-31) is applied by the BFT engine, which a main builds with an option:
 // a main that read the setting for the node but not for the engine would verify bound certificates
 // and sign legacy votes.

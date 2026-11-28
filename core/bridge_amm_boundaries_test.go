@@ -60,7 +60,7 @@ func plus(a *big.Int, b int64) *big.Int { return new(big.Int).Add(a, big.NewInt(
 
 func TestBridgeLockEdgesRecordEventAndNonce(t *testing.T) {
 	f := newBridgeFixture(t) // alice holds 1,000
-	f.sp.SetBridge(BridgeSettings{ActivationHeight: 100, MaxLockWei: wei(500)})
+	f.sp.SetBridge(BridgeSettings{ActivationHeight: 100, MaxLockWei: wei(500), Params: []BridgeParams{f.defaultParams(100)}})
 	mixed := "0x" + "AbCdEf" + strings.Repeat("1", 34)
 	nonceBefore := f.nonceOf("alice")
 	if err := f.send("alice", types.TxTypeBridgeLock, wei(500), bridgeLockPayload{DestChain: bridgeTestChain, Dest: mixed}); err != nil {
@@ -74,18 +74,19 @@ func TestBridgeLockEdgesRecordEventAndNonce(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("the lock record: %v %v", found, err)
 	}
-	if !bytes.Equal(rec.Sender, f.addr["alice"]) || rec.Amount.Cmp(wei(500)) != 0 || rec.DestChain != bridgeTestChain || rec.Dest != strings.ToLower(mixed) || rec.Height != 100 {
+	if !bytes.Equal(rec.Sender, f.addr["alice"]) || rec.Amount.Cmp(wei(500)) != 0 || rec.DestChain != bridgeTestChain || rec.Dest != strings.ToLower(mixed) || rec.Height != 100 || !bytes.Equal(rec.Token, bridgeTestToken[:]) {
 		t.Fatalf("the lock record is %+v", rec)
 	}
 	expectAttrs(t, lastEvent(t, f.sp, "bridge.locked"), map[string]string{
 		"id": "1", "sender": ammAddrString(f.addr["alice"]), "amountWei": wei(500).String(), "destChain": bridgeTestChain, "dest": strings.ToLower(mixed),
+		"token": "0x" + hex.EncodeToString(bridgeTestToken[:]),
 	})
 	// One unit above the cap is refused.
 	if err := f.send("alice", types.TxTypeBridgeLock, plus(wei(500), 1), lockPayload()); !errors.Is(err, ErrBridgeAboveMax) {
 		t.Fatalf("a lock one unit above the cap: %v", err)
 	}
 	// With no cap, the whole balance can be locked, and one more unit cannot.
-	f.sp.SetBridge(BridgeSettings{ActivationHeight: 100})
+	f.sp.SetBridge(BridgeSettings{ActivationHeight: 100, Params: []BridgeParams{f.defaultParams(100)}})
 	left, _ := f.balances(f.addr["alice"])
 	if err := f.send("alice", types.TxTypeBridgeLock, left, lockPayload()); err != nil {
 		t.Fatalf("a lock of the whole balance: %v", err)
