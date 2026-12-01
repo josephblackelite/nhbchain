@@ -28,7 +28,7 @@ This page lists the reports we have received through the [bug bounty program](bu
 | 12 | 2026-11-18 | ridwan.g | A blank line on a peer connection skipped the rate limits | Low | A blank line counts against the same limits; a run of more than sixteen is refused | 2026-11-18 |
 | 13 | 2026-11-18 | ridwan.g | A repeated identical listing from the treasury account in one block could make a block fall back to an empty one | Low | The repeated call is recognised and skipped | 2026-11-18 |
 | 14 | 2026-11 | ridwan.g | The per-identity quota could be reset by filling the limiter table | Low | A busy identity is never evicted to make room | 2026-11-20 |
-| 15 | 2026-11-22 | ahmad.a | A block proposal that did not extend the chain passed validation and was refused only at commit | Low | The parent is compared with the tip before any other work | 2026-11-25 |
+| 15 | 2026-11-22 | Arifin (@pinrocks) | A block proposal that did not extend the chain passed validation and was refused only at commit | Low | The parent is compared with the tip before any other work | 2026-11-25 |
 | 16 | 2026-11-22 | bambang | The fee collector could differ between two nodes when the genesis names none | Low | A node refuses to start in that configuration | 2026-11-25 |
 | 17 | 2026-11-21 | gechoo | A public method with a huge page size could abort the request | Low | The page end is computed without overflow | 2026-11-25 |
 | 18 | 2026-11-22 | kickpy | A public method built a filtered copy of the whole event log on every call | Medium | The log is filtered first and the answer is bounded | 2026-11-25 |
