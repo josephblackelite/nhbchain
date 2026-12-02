@@ -41,12 +41,23 @@ func TestLendingChainRulesAreHandedToTheNodeByBothEntryPoints(t *testing.T) {
 	}
 }
 
-// The shipped config names each lending chain rule and leaves it off.
-func TestLendingChainRulesAreInTheShippedConfigAndOff(t *testing.T) {
+// The shipped config names each lending chain rule with the value the live validators run: off (0) for every rule that is not yet switched on, and the live values for
+// the reference-price guards, which were switched on by release R17 (2026-12-03: from block 3,338,000, at most 300 seconds ahead of the block and 3,600 seconds behind it).
+var lendingChainRuleLiveValues = map[string]string{
+	"LendingRefPriceGuardsActivationHeight": "3338000",
+	"LendingRefPriceMaxAheadSeconds":        "300",
+	"LendingRefPriceMaxAgeSeconds":          "3600",
+}
+
+func TestLendingChainRulesAreInTheShippedConfigWithTheLiveValues(t *testing.T) {
 	cfg := string(readRepoFile(t, "config.toml"))
 	for _, name := range lendingChainRuleSettings {
-		if !strings.Contains(cfg, "\n"+name+" = 0\n") {
-			t.Errorf("config.toml does not carry %s = 0", name)
+		want := "0"
+		if v, ok := lendingChainRuleLiveValues[name]; ok {
+			want = v
+		}
+		if !strings.Contains(cfg, "\n"+name+" = "+want+"\n") {
+			t.Errorf("config.toml does not carry %s = %s", name, want)
 		}
 	}
 }

@@ -224,21 +224,27 @@ func TestConfigWithADriftedValueIsRefused(t *testing.T) {
 			},
 			"LendingPoolIDMaxLength",
 		},
-		"lending reference-price guards switched on": {
+		"lending reference-price guards switched off": {
 			func(s string) string {
-				return strings.Replace(s, "LendingRefPriceGuardsActivationHeight = 0", "LendingRefPriceGuardsActivationHeight = 1800000", 1)
+				return strings.Replace(s, "LendingRefPriceGuardsActivationHeight = 3338000", "LendingRefPriceGuardsActivationHeight = 0", 1)
 			},
 			"LendingRefPriceGuardsActivationHeight",
 		},
-		"lending reference-price future bound set": {
+		"lending reference-price guards at another height": {
 			func(s string) string {
-				return strings.Replace(s, "LendingRefPriceMaxAheadSeconds = 0", "LendingRefPriceMaxAheadSeconds = 1800000", 1)
+				return strings.Replace(s, "LendingRefPriceGuardsActivationHeight = 3338000", "LendingRefPriceGuardsActivationHeight = 3338001", 1)
+			},
+			"LendingRefPriceGuardsActivationHeight",
+		},
+		"lending reference-price future bound changed": {
+			func(s string) string {
+				return strings.Replace(s, "LendingRefPriceMaxAheadSeconds = 300", "LendingRefPriceMaxAheadSeconds = 1800000", 1)
 			},
 			"LendingRefPriceMaxAheadSeconds",
 		},
-		"lending reference-price age bound set": {
+		"lending reference-price age bound changed": {
 			func(s string) string {
-				return strings.Replace(s, "LendingRefPriceMaxAgeSeconds = 0", "LendingRefPriceMaxAgeSeconds = 1800000", 1)
+				return strings.Replace(s, "LendingRefPriceMaxAgeSeconds = 3600", "LendingRefPriceMaxAgeSeconds = 1800000", 1)
 			},
 			"LendingRefPriceMaxAgeSeconds",
 		},
@@ -254,11 +260,17 @@ func TestConfigWithADriftedValueIsRefused(t *testing.T) {
 			},
 			"LendingFeeWithdrawActivationHeight",
 		},
-		"sponsor signature bound to the sender switched on": {
+		"sponsor signature bound to the sender switched off": {
 			func(s string) string {
-				return strings.Replace(s, "PaymasterSponsorBindingActivationHeight = 0", "PaymasterSponsorBindingActivationHeight = 1800000", 1)
+				return strings.Replace(s, "PaymasterSponsorBindingActivationHeight = 3338000", "PaymasterSponsorBindingActivationHeight = 0", 1)
 			},
 			"PaymasterSponsorBindingActivationHeight",
+		},
+		"escrow envelope chain id switched off": {
+			func(s string) string {
+				return strings.Replace(s, "EscrowEnvelopeChainBindingActivationHeight = 3338000", "EscrowEnvelopeChainBindingActivationHeight = 0", 1)
+			},
+			"EscrowEnvelopeChainBindingActivationHeight",
 		},
 		"loyalty reward-time paymaster consent switched on": {
 			func(s string) string {

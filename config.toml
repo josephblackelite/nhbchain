@@ -272,7 +272,7 @@ GovernanceStakeVotingActivationHeight = 0
 # config/config.go). 0 = off, which is what both live validators run with. Set it
 # identically on every validator, to a height above the chain tip, restarting all of them
 # together, and only once the wallets and relayers that build these payloads include it.
-EscrowEnvelopeChainBindingActivationHeight = 0
+EscrowEnvelopeChainBindingActivationHeight = 3338000
 # First block height from which the lending engine applies its corrected accounting
 # rules (see config/config.go's LendingAccountingFixesActivationHeight doc comment).
 # 0 keeps every earlier behaviour, which is what both live validators run with. It
@@ -298,13 +298,13 @@ LendingPoolIDMaxLength = 0
 # The two sizes below are owner decisions and take effect only from the height. Set all
 # three identically on every validator, to a height above the chain tip, restarting all of
 # them together.
-LendingRefPriceGuardsActivationHeight = 0
+LendingRefPriceGuardsActivationHeight = 3338000
 # How far after the block time a lending reference-price bundle may be dated from
 # LendingRefPriceGuardsActivationHeight, in seconds; 0 = no such check (an owner decision).
-LendingRefPriceMaxAheadSeconds = 0
+LendingRefPriceMaxAheadSeconds = 300
 # How long before the block time a lending reference-price bundle may be dated from
 # LendingRefPriceGuardsActivationHeight, in seconds; 0 = no such check (an owner decision).
-LendingRefPriceMaxAgeSeconds = 0
+LendingRefPriceMaxAgeSeconds = 3600
 # First block height from which the lending engine applies the risk limits of
 # [lending.risk] and [lending.breaker] (see config/config.go's
 # LendingRiskActivationHeight doc comment). 0 keeps every earlier behaviour (no
@@ -324,7 +324,7 @@ LendingFeeWithdrawActivationHeight = 0
 # keeps the older rule, which is what both live validators run with. Set it
 # identically on every validator, to a height above the chain tip, restarting
 # all of them together, after every sponsor's signer has moved to the new digest.
-PaymasterSponsorBindingActivationHeight = 0
+PaymasterSponsorBindingActivationHeight = 3338000
 # First block height from which a loyalty program reward is paid only out of a
 # wallet that is the business owner's own or has a standing record of consent
 # (see config/config.go's LoyaltyPaymasterConsentActivationHeight doc comment).
