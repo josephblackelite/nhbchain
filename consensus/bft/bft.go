@@ -506,6 +506,10 @@ func NewEngine(node NodeInterface, key *crypto.PrivateKey, broadcaster p2p.Broad
 	// unlocked validator still can never single-handedly cause a fork.
 	if snap, err := readLockSnapshot(engine.lockSnapshotPath); err != nil {
 		fmt.Printf("failed to read lock snapshot: %v\n", err)
+		slog.Error("SAFETY: the lock record could not be read; this validator starts WITHOUT the lock it may have written before it stopped",
+			slog.String("event", "lock_snapshot_unreadable"),
+			slog.String("path", engine.lockSnapshotPath),
+			slog.String("error", boundedErrorText(err)))
 	} else if snap != nil && snap.Height == engine.currentState.Height && snap.LockedRound >= 0 && len(snap.LockedBlockHash) > 0 {
 		engine.lockedRound = snap.LockedRound
 		engine.lockedBlockHash = snap.LockedBlockHash
@@ -2097,10 +2101,10 @@ func (e *Engine) selectProposerIn(validatorSet map[string]*big.Int, round int) [
 
 func (e *Engine) verifySignedProposal(p *SignedProposal) error {
 	if p == nil || p.Proposal == nil || p.Signature == nil {
-		return fmt.Errorf("invalid signed proposal")
+		return invalidMessage(fmt.Errorf("invalid signed proposal"))
 	}
 	if p.Proposal.Block == nil || p.Proposal.Block.Header == nil {
-		return fmt.Errorf("proposal missing block header")
+		return invalidMessage(fmt.Errorf("proposal missing block header"))
 	}
 	// NHB-AUDIT-C1: a re-proposal (ValidRound >= 0) legitimately carries an
 	// earlier round's original author in Header.Validator -- changing it
@@ -2116,7 +2120,7 @@ func (e *Engine) verifySignedProposal(p *SignedProposal) error {
 	// equality check here does not weaken authentication.
 	if p.Proposal.ValidRound < 0 {
 		if !bytes.Equal(p.Proposer, p.Proposal.Block.Header.Validator) {
-			return fmt.Errorf("proposal proposer mismatch")
+			return invalidMessage(fmt.Errorf("proposal proposer mismatch"))
 		}
 	}
 
@@ -2139,7 +2143,7 @@ func verifyVoteSignature(v *SignedVote) error {
 // legacy digest only.
 func verifyVoteSignatureBound(v *SignedVote, binding types.VoteBinding) error {
 	if v == nil || v.Vote == nil || v.Signature == nil {
-		return fmt.Errorf("invalid signed vote")
+		return invalidMessage(fmt.Errorf("invalid signed vote"))
 	}
 	hash, err := binding.Digest(v.Vote.Height, v.Vote.bytes())
 	if err != nil {
@@ -2154,23 +2158,23 @@ var secp256k1HalfN = new(big.Int).Rsh(ethcrypto.S256().Params().N, 1)
 
 func verifySignature(msgHash []byte, sig *Signature, expectedAddr []byte) error {
 	if sig == nil {
-		return fmt.Errorf("missing signature")
+		return invalidMessage(fmt.Errorf("missing signature"))
 	}
 	switch sig.Scheme {
 	case SignatureSchemeSecp256k1:
 		if len(sig.Signature) != 65 {
-			return fmt.Errorf("invalid secp256k1 signature length")
+			return invalidMessage(fmt.Errorf("invalid secp256k1 signature length"))
 		}
 		// The signer is recovered from (r, s, v), and (r, n-s, v^1) recovers the same
 		// one, so every message would have two valid encodings. Signing
 		// (ethcrypto.Sign) always yields the low s, so this refuses nothing an
 		// honest validator sends, and it makes the encoding of a signature unique.
 		if new(big.Int).SetBytes(sig.Signature[32:64]).Cmp(secp256k1HalfN) > 0 {
-			return fmt.Errorf("secp256k1 signature is not in canonical (low-s) form")
+			return invalidMessage(fmt.Errorf("secp256k1 signature is not in canonical (low-s) form"))
 		}
 		pubKey, err := ethcrypto.SigToPub(msgHash, sig.Signature)
 		if err != nil {
-			return fmt.Errorf("secp256k1 recover failed: %w", err)
+			return invalidMessage(fmt.Errorf("secp256k1 recover failed: %w", err))
 		}
 		recovered := ethcrypto.PubkeyToAddress(*pubKey).Bytes()
 		if !bytes.Equal(recovered, expectedAddr) {
@@ -2179,7 +2183,7 @@ func verifySignature(msgHash []byte, sig *Signature, expectedAddr []byte) error 
 		return nil
 	case SignatureSchemeEd25519:
 		if len(sig.PublicKey) != ed25519.PublicKeySize {
-			return fmt.Errorf("invalid ed25519 public key length")
+			return invalidMessage(fmt.Errorf("invalid ed25519 public key length"))
 		}
 		if !ed25519.Verify(sig.PublicKey, msgHash, sig.Signature) {
 			return fmt.Errorf("invalid ed25519 signature")
@@ -2190,7 +2194,7 @@ func verifySignature(msgHash []byte, sig *Signature, expectedAddr []byte) error 
 		}
 		return nil
 	default:
-		return fmt.Errorf("unsupported signature scheme %q", sig.Scheme)
+		return invalidMessage(fmt.Errorf("unsupported signature scheme %q", sig.Scheme))
 	}
 }
 

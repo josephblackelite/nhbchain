@@ -57,7 +57,8 @@ mTLS common name; replace the placeholder token with a secret of your own.
 | `rate_limit_per_min` | `120` | parsed, but `services/lendingd/main.go` does not pass it to the server |
 | `tls.cert`, `tls.key` | empty | both or neither; required unless `tls.allow_insecure` |
 | `tls.client_ca` | empty | enables mutual TLS (client certificates required) |
-| `tls.allow_insecure` | `false` | plaintext only on a loopback listener or when `NHB_ENV=dev` |
+| `tls.allow_insecure` | `false` | plaintext only on a loopback listener or when `NHB_ENV=dev`. It ALSO switches the daemon's check of the node's TLS certificate off: any endpoint that presents any certificate is then accepted as the node and receives `node_rpc_token` and the shared secret. The daemon therefore refuses to start with it when `node_rpc_url` is not a loopback address, unless `tls.allow_insecure_remote_node` is also set |
+| `tls.allow_insecure_remote_node` | `false` | the explicit second switch that lets `tls.allow_insecure` be combined with a `node_rpc_url` that is not loopback. Leave it off: set it only if nobody can sit on the path to the node |
 | `auth.api_tokens` | empty | accepted API tokens |
 | `auth.mtls.allowed_common_names` | empty | requires `tls.client_ca` |
 

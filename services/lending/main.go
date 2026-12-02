@@ -78,6 +78,7 @@ func main() {
 	flag.StringVar(&cfg.TLSKeyFile, "tls-key", cfg.TLSKeyFile, "path to the TLS private key for lendingd")
 	flag.StringVar(&cfg.TLSClientCAFile, "tls-client-ca", cfg.TLSClientCAFile, "path to the client CA bundle for mTLS")
 	flag.BoolVar(&cfg.AllowInsecure, "allow-insecure", cfg.AllowInsecure, "allow lendingd to listen without TLS (development only)")
+	flag.BoolVar(&cfg.AllowInsecureRemoteNode, "allow-insecure-remote-node", cfg.AllowInsecureRemoteNode, "let allow-insecure (which also switches the node certificate check off) be used with a node address that is not loopback (never set it unless the path to the node cannot be intercepted)")
 	flag.StringVar(&cfg.Listen, "listen", cfg.Listen, "address for lendingd to listen on")
 	flag.IntVar(&cfg.RateLimitPerMin, "rate-limit-per-min", cfg.RateLimitPerMin, "maximum number of requests per minute")
 	flag.BoolVar(&cfg.MTLSRequired, "mtls-required", cfg.MTLSRequired, "require mutual TLS for authentication")
@@ -130,6 +131,8 @@ func main() {
 		SharedSecretValue:  cfg.SharedSecretValue,
 		TLSClientCAFile:    cfg.TLSClientCAFile,
 		AllowInsecure:      cfg.AllowInsecure,
+
+		AllowInsecureRemoteNode: cfg.AllowInsecureRemoteNode,
 	})
 	if err != nil {
 		log.Fatalf("create rpc client: %v", err)

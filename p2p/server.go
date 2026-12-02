@@ -786,6 +786,7 @@ func (s *Server) Start() error {
 		logging.MaskField("node_id", s.nodeID),
 		slog.String("client_version", s.cfg.ClientVersion),
 		slog.Int("reserved_peer_slots", s.persistentReserve))
+	s.warnIfNoPeerIsNamed()
 	s.addListenAddress(ln.Addr().String())
 
 	s.startConnManager()
@@ -1082,6 +1083,9 @@ func (s *Server) initPeer(conn net.Conn, inbound bool, persistent bool, dialAddr
 	if s.isBanned(remote.nodeID) {
 		return fmt.Errorf("peer %s is currently banned", remote.nodeID)
 	}
+	if s.bannedInPeerstore(remote.nodeID, persistent) {
+		return fmt.Errorf("peer %s is currently banned", remote.nodeID)
+	}
 	s.checkPeerConfigDigest(remote.nodeID, remote.ConfigDigest)
 
 	trimmedDial := strings.TrimSpace(dialAddr)
@@ -1131,7 +1135,17 @@ func (s *Server) initPeer(conn net.Conn, inbound bool, persistent bool, dialAddr
 	}
 	if s.peerstore != nil {
 		if primaryAddr != "" {
-			entry := PeerstoreEntry{Addr: primaryAddr, NodeID: remote.nodeID}
+			entry := PeerstoreEntry{Addr: primaryAddr, NodeID: remote.nodeID, Source: peerSourceClaimed}
+			switch {
+			case persistent:
+				entry.Source = peerSourceConfigured
+			case !inbound:
+				entry.Source = peerSourceDialed
+			}
+			if !inbound {
+				// This node dialed it and the peer proved its identity.
+				entry.LastOutbound = now
+			}
 			if err := s.peerstore.Put(entry); err != nil {
 				s.log().Warn("Failed to persist peer entry",
 					logging.MaskField("peer_id", remote.nodeID),
@@ -1275,6 +1289,18 @@ func persistentReserveFor(cfg ServerConfig, configured int) int {
 		return configured
 	}
 	return limit
+}
+
+// warnIfNoPeerIsNamed tells the operator, once at start, when neither Bootnodes nor
+// PersistentPeers names a peer: nothing is then reserved for an honest peer, and a
+// stranger who fills the inbound slots can cut the node off from every honest peer
+// (ledger PL-EXT-105). It reports whether it warned. It changes nothing else.
+func (s *Server) warnIfNoPeerIsNamed() bool {
+	if len(s.persistent) > 0 {
+		return false
+	}
+	s.log().Warn("No peer is named in Bootnodes or PersistentPeers: nothing is reserved for an honest peer, so a stranger who fills the inbound slots can cut this node off from every honest peer. Name at least one peer you trust (ledger PL-EXT-105).")
+	return true
 }
 
 // reserveEligible reports whether a peer may take one of the slots kept back for
@@ -2205,6 +2231,21 @@ func (s *Server) isBanned(id string) bool {
 		return false
 	}
 	return s.reputation.IsBanned(id, s.now())
+}
+
+// bannedInPeerstore reports whether the peer store holds a ban on the node that
+// has not run out. The store keeps bans across a restart and the reputation table
+// does not, and a ban that the connection check does not read is lifted by the
+// first successful connection (RecordSuccess): so a peer banned before a restart,
+// or whose ban was dropped from a full reputation table, connected again and
+// cleared its ban (ledger PL-EXT-84 item (b)). A configured persistent peer is
+// exempt, as it is from the bans the reputation table gives: it connects, and the
+// success lifts a ban that was left over.
+func (s *Server) bannedInPeerstore(nodeID string, persistent bool) bool {
+	if s == nil || s.peerstore == nil || persistent || s.isPersistentRemote(nodeID) {
+		return false
+	}
+	return s.peerstore.IsBanned(nodeID, s.now())
 }
 
 func (s *Server) applyBan(id string, persistent bool) {

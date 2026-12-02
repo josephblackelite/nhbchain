@@ -10,6 +10,7 @@ import (
 	"nhbchain/config"
 	nhbstate "nhbchain/core/state"
 	"nhbchain/core/types"
+	"nhbchain/crypto"
 )
 
 // The bridge's list of lock senders (owner's order of 2026-11-26, after the fifth outside review, R5-11 and R5-4(c)): the
@@ -220,6 +221,7 @@ func TestBridgeLockSendersFromConfig(t *testing.T) {
 	g, _ := configAddress(t)
 	l1, _ := configAddress(t)
 	l2, _ := configAddress(t)
+	zeroSender := crypto.MustNewAddress(crypto.NHBPrefix, make([]byte, 20)).String()
 	good := func() *config.Config {
 		cfg := newTestConfigForBridge()
 		cfg.Bridge.BridgeActivationHeight = 100
@@ -261,6 +263,13 @@ func TestBridgeLockSendersFromConfig(t *testing.T) {
 		"a bad address":                      {func(c *config.Config) { c.Bridge.LockSenders = []string{l1, "nope"} }, "LockSenders[1]"},
 		"a blank address":                    {func(c *config.Config) { c.Bridge.LockSenders = []string{l1, "  "} }, "LockSenders[1]"},
 		"too many senders":                   {func(c *config.Config) { c.Bridge.LockSenders = many }, "at most 256"},
+		// The eighth outside review, item 46: nobody holds the zero address, so it is refused like a zero signer or guardian.
+		"the zero address alone":     {func(c *config.Config) { c.Bridge.LockSenders = []string{zeroSender} }, "LockSenders[0] is the zero address"},
+		"the zero address in a list": {func(c *config.Config) { c.Bridge.LockSenders = []string{l1, zeroSender, l2} }, "LockSenders[1] is the zero address"},
+		"a rotation with the zero address": {func(c *config.Config) {
+			c.Bridge.Rotations = []config.BridgeRotationConfig{{FromHeight: 200, Signers: []string{s1, s2}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10",
+				WindowBlocks: 100, WindowCapZNHBWei: "10", Destinations: testConfigDestinations(), LockSenders: []string{zeroSender}}}
+		}, "Rotations[0] LockSenders[0] is the zero address"},
 		"a rotation without senders": {func(c *config.Config) {
 			c.Bridge.Rotations = []config.BridgeRotationConfig{{FromHeight: 200, Signers: []string{s1, s2}, SignerThreshold: 2, Guardian: g, MaxReleaseZNHBWei: "10",
 				WindowBlocks: 100, WindowCapZNHBWei: "10", Destinations: testConfigDestinations()}}

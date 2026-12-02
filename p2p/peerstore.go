@@ -56,6 +56,49 @@ type PeerstoreEntry struct {
 	BannedUntil   time.Time `json:"bannedUntil"`
 	Violations    int       `json:"violations,omitempty"`
 	LastViolation time.Time `json:"lastViolation,omitempty"`
+	// Source records how the address came to be in the store, for the order in
+	// which the connection manager dials (ledger PL-EXT-105; see peerSourceRank).
+	// It is empty on a record written before the field existed, which ranks like a
+	// claimed address.
+	Source string `json:"source,omitempty"`
+	// LastOutbound is when this node last completed a connection that it dialed
+	// to the peer. The last two peers that worked are the anchors dialed first.
+	LastOutbound time.Time `json:"lastOutbound,omitempty"`
+}
+
+// Where a peerstore address came from, from the most to the least trusted. A peer
+// can put an address in the store by connecting to this node and claiming it as
+// its listen address, so an address learned that way alone is dialed after the
+// ones the operator named and the ones this node has itself reached.
+const (
+	peerSourceConfigured = "configured" // a seed, bootnode or persistent peer named in the config
+	peerSourceDialed     = "dialed"     // this node dialed it and the peer proved the identity
+	peerSourceClaimed    = "claimed"    // only an inbound peer's claim of its own listen address
+)
+
+// peerSourceRank orders the sources for dialing: higher is dialed first.
+func peerSourceRank(source string) int {
+	switch source {
+	case peerSourceConfigured:
+		return 2
+	case peerSourceDialed:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// betterPeerSource keeps the more trusted of two sources: a record is never
+// demoted because a weaker source writes it again. An empty source never replaces
+// a known one.
+func betterPeerSource(incoming, existing string) string {
+	if peerSourceRank(existing) > peerSourceRank(incoming) {
+		return existing
+	}
+	if incoming == "" {
+		return existing
+	}
+	return incoming
 }
 
 // Peerstore offers a concurrency-safe persistent registry of peer metadata.
@@ -420,6 +463,10 @@ func (ps *Peerstore) putLocked(rec *PeerstoreEntry) error {
 		}
 		if rec.LastViolation.IsZero() {
 			rec.LastViolation = existing.LastViolation
+		}
+		rec.Source = betterPeerSource(rec.Source, existing.Source)
+		if existing.LastOutbound.After(rec.LastOutbound) {
+			rec.LastOutbound = existing.LastOutbound
 		}
 		if existing.Addr != "" && existing.Addr != rec.Addr {
 			delete(ps.byAddr, existing.Addr)

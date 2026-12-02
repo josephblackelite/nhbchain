@@ -17,10 +17,13 @@ type Config struct {
 	TLSKeyFile         string
 	TLSClientCAFile    string
 	AllowInsecure      bool
-	Listen             string
-	RateLimitPerMin    int
-	MTLSRequired       bool
-	AllowedClientCNs   []string
+	// AllowInsecureRemoteNode lets AllowInsecure (which also switches the node certificate check off) be combined with
+	// a node address that is not loopback; off by default (ledger PL-EXT-148).
+	AllowInsecureRemoteNode bool
+	Listen                  string
+	RateLimitPerMin         int
+	MTLSRequired            bool
+	AllowedClientCNs        []string
 }
 
 const (
@@ -32,6 +35,7 @@ const (
 	envTLSKeyFile         = "LEND_TLS_KEY_FILE"
 	envTLSClientCAFile    = "LEND_TLS_CLIENT_CA_FILE"
 	envAllowInsecure      = "LEND_ALLOW_INSECURE"
+	envAllowInsecureNode  = "LEND_ALLOW_INSECURE_REMOTE_NODE"
 	envListen             = "LEND_LISTEN"
 	envRateLimitPerMin    = "LEND_RATE_PER_MIN"
 	envMTLSRequired       = "LEND_MTLS_REQUIRED"
@@ -46,18 +50,19 @@ const (
 // LoadConfigFromEnv constructs a Config using environment variables and defaults.
 func LoadConfigFromEnv() Config {
 	cfg := Config{
-		NodeRPCURL:         stringFromEnv(envNodeRPCURL, defaultNodeRPCURL),
-		NodeRPCToken:       strings.TrimSpace(os.Getenv(envNodeRPCToken)),
-		SharedSecretHeader: stringFromEnv(envSharedSecretHeader, defaultSharedSecretHeader),
-		SharedSecretValue:  strings.TrimSpace(os.Getenv(envSharedSecret)),
-		TLSCertFile:        strings.TrimSpace(os.Getenv(envTLSCertFile)),
-		TLSKeyFile:         strings.TrimSpace(os.Getenv(envTLSKeyFile)),
-		TLSClientCAFile:    strings.TrimSpace(os.Getenv(envTLSClientCAFile)),
-		AllowInsecure:      boolFromEnv(envAllowInsecure, false),
-		Listen:             stringFromEnv(envListen, defaultListen),
-		RateLimitPerMin:    intFromEnv(envRateLimitPerMin, defaultRateLimitPerMin),
-		MTLSRequired:       boolFromEnv(envMTLSRequired, false),
-		AllowedClientCNs:   splitAndTrim(os.Getenv(envAllowedCNs)),
+		NodeRPCURL:              stringFromEnv(envNodeRPCURL, defaultNodeRPCURL),
+		NodeRPCToken:            strings.TrimSpace(os.Getenv(envNodeRPCToken)),
+		SharedSecretHeader:      stringFromEnv(envSharedSecretHeader, defaultSharedSecretHeader),
+		SharedSecretValue:       strings.TrimSpace(os.Getenv(envSharedSecret)),
+		TLSCertFile:             strings.TrimSpace(os.Getenv(envTLSCertFile)),
+		TLSKeyFile:              strings.TrimSpace(os.Getenv(envTLSKeyFile)),
+		TLSClientCAFile:         strings.TrimSpace(os.Getenv(envTLSClientCAFile)),
+		AllowInsecure:           boolFromEnv(envAllowInsecure, false),
+		AllowInsecureRemoteNode: boolFromEnv(envAllowInsecureNode, false),
+		Listen:                  stringFromEnv(envListen, defaultListen),
+		RateLimitPerMin:         intFromEnv(envRateLimitPerMin, defaultRateLimitPerMin),
+		MTLSRequired:            boolFromEnv(envMTLSRequired, false),
+		AllowedClientCNs:        splitAndTrim(os.Getenv(envAllowedCNs)),
 	}
 	return cfg
 }

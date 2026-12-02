@@ -13,7 +13,8 @@ import (
 // Its table is a constant of the code, so a different starting price cannot be reached by
 // a vote or a setting; it takes a rule that every validator holds at the same height.
 //
-// From ZNHBCurveScaleActivationHeight (zero = off, the live value) every price the curve
+// From ZNHBCurveScaleActivationHeight (zero = off; the live validators run 3139000 and a
+// factor of 10, and every node that follows the network must too) every price the curve
 // names is its table times ZNHBCurveScaleFactor, exactly (curve.Params.Scaled): the direct
 // purchase, the swap voucher mint's curve guard, the quote, the tokenomics state and the
 // curve price the buyback's highest price is taken from. Nothing else moves: the amount
@@ -32,7 +33,8 @@ const MaxZNHBCurveScaleFactor = curve.MaxScaleFactor
 // ValidateZNHBCurveScale refuses a pair of settings that cannot be meant: a height with
 // no usable factor (the price would silently not change, or change by a nonsense amount)
 // or a factor with no height (a setting that does nothing and looks as if it does). Both
-// zero is the live state and is fine.
+// zero means the rule is off and is fine for a node: it is not the state of the live
+// network, which has the rule on (ledger PL-EXT-151).
 func ValidateZNHBCurveScale(rules ValidatorRules) error {
 	height, factor := rules.ZNHBCurveScaleActivationHeight, rules.ZNHBCurveScaleFactor
 	switch {

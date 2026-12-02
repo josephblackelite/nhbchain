@@ -480,6 +480,12 @@ type localLimitError struct{ msg string }
 
 func (e *localLimitError) Error() string { return e.msg }
 
+// errDuplicateTransaction marks the refusal of a transaction that is already in this node's mempool (the same hash). It is an invalid transaction for the caller who
+// sends it again (the RPC path still reports it so), but it is NOT a protocol violation by the peer that relayed it: with two validators the same signed transaction
+// can reach both by the public route before either gossip arrives, and the gossip of the one is then an exact duplicate at the other. Reporting that as an invalid
+// payload ended the link to the only other validator (ledger PL-EXT-141, reported 2026-11-29). ProcessNetworkMessage drops it quietly, as it does a size-limit refusal.
+var errDuplicateTransaction = errors.New("mempool: transaction already present")
+
 // ErrMempoolByteLimit indicates the aggregate mempool byte capacity has been reached.
 var ErrMempoolByteLimit = errors.New("mempool: byte capacity reached")
 
@@ -617,6 +623,11 @@ func (n *Node) rebuildStateProcessorLocked(root common.Hash) error {
 		return err
 	}
 	stateProcessor.SetEscrowFeeTreasury(n.escrowTreasury)
+	// The admin wallet binding made at start-up goes with the state to the rebuilt processor: without it the bridge no longer
+	// refuses a lock to or from that wallet (the eighth outside review, item 44).
+	if n.state != nil {
+		stateProcessor.SetAdminWallet(n.state.adminWallet, n.state.hasAdminWallet)
+	}
 	stateProcessor.SetPauseView(n)
 	stateProcessor.SetQuotaConfig(n.moduleQuotaSnapshot())
 	stateProcessor.SetPaymasterEnabled(n.paymasterEnabled)
@@ -2577,6 +2588,11 @@ func (n *Node) ProcessNetworkMessage(msg *p2p.Message) error {
 				slog.Debug("gossiped transaction over this node's size limit dropped", slog.String("reason", local.Error()))
 				return nil
 			}
+			if errors.Is(err, errDuplicateTransaction) {
+				// Already here: the relaying peer has broken no rule (PL-EXT-141). Dropped, the link stays.
+				slog.Debug("gossiped transaction already in the mempool dropped", slog.String("reason", err.Error()))
+				return nil
+			}
 			if errors.Is(err, ErrInvalidTransaction) {
 				return fmt.Errorf("%w: %v", p2p.ErrInvalidPayload, err)
 			}
@@ -2589,7 +2605,7 @@ func (n *Node) ProcessNetworkMessage(msg *p2p.Message) error {
 			return err
 		}
 		if n.bftEngine != nil {
-			return n.bftEngine.HandleProposal(proposal)
+			return bftPeerError(n.bftEngine.HandleProposal(proposal))
 		}
 
 	case p2p.MsgTypeVote:
@@ -2598,7 +2614,7 @@ func (n *Node) ProcessNetworkMessage(msg *p2p.Message) error {
 			return err
 		}
 		if n.bftEngine != nil {
-			return n.bftEngine.HandleVote(vote)
+			return bftPeerError(n.bftEngine.HandleVote(vote))
 		}
 
 	case p2p.MsgTypeGetStatus:
@@ -2940,6 +2956,11 @@ func (n *Node) addTransaction(tx *types.Transaction, broadcast bool) error {
 		for i, existing := range n.mempool {
 			if existing != nil && existing.Type > 0 && types.RequiresSignature(existing.Type) && existing.Nonce == tx.Nonce {
 				if existingSender, err := existing.From(); err == nil && bytes.Equal(existingSender, sender) {
+					if existingKey, existingErr := transactionKey(existing); existingErr == nil {
+						if newKey, newErr := transactionKey(tx); newErr == nil && existingKey == newKey {
+							return fmt.Errorf("%w: %w: transaction with nonce %d already exists and fee is not higher", ErrInvalidTransaction, errDuplicateTransaction, nonce)
+						}
+					}
 					var existingFee, newFee *big.Int
 					if existing.GasPrice != nil {
 						existingFee = new(big.Int).Mul(existing.GasPrice, new(big.Int).SetUint64(existing.GasLimit))

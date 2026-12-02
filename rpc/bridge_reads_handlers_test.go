@@ -66,6 +66,9 @@ func seedBridgeLocks(t *testing.T, env *testEnv, n int) (sender []byte) {
 	}); err != nil {
 		t.Fatalf("seed locks: %v", err)
 	}
+	// A bridge read shows the committed state of a block (ledger PL-BC-R6-08, the eighth outside review, item 19), not what the
+	// node holds on top of it, so the seeded records are read only once a block carries them.
+	commitOneBlock(t, env)
 	return sender
 }
 
@@ -192,6 +195,7 @@ func TestBridgeGetReleaseReportsNoneWaitingPaidAndCancelled(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	commitOneBlock(t, env) // a read shows committed state only
 	get := func(id string) bridgeReleaseResult {
 		t.Helper()
 		result, rpcErr := bridgeCall(t, env, "bridge_getRelease", raw(`"`+id+`"`))
@@ -286,6 +290,7 @@ func TestBridgeGetLockReportsTheTokenTheLockWasMadeFor(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	commitOneBlock(t, env) // a read shows committed state only
 	result, rpcErr := bridgeCall(t, env, "bridge_getLock", raw(`1`))
 	if rpcErr != nil {
 		t.Fatalf("bridge_getLock: %+v", rpcErr)

@@ -21,6 +21,23 @@ const (
 	// How long a seed loop waits before it looks at a seed it is connected to
 	// again.
 	seedRecheckInterval = 5 * time.Second
+
+	// How many outbound connections, counting dials in flight, the connection
+	// manager keeps to one address group (see addrGroup) when it fills the
+	// outbound slots from the peer store. The store takes the claimed listen
+	// addresses of inbound peers, so one host that claims many ports could
+	// otherwise be given every outbound slot (ledger PL-EXT-84 item (c),
+	// PL-EXT-105). Loopback, hosts that are not IP addresses and the addresses of
+	// configured persistent peers and bootnodes are exempt, as they are from the
+	// inbound per-address limits.
+	defaultMaxOutboundPerGroup = 2
+
+	// And how many to one network (an IPv4 /16, an IPv6 /48; see netGroup): an
+	// attacker who holds a block of addresses has many hosts, each of them one
+	// address group. A node needs more than one outbound connection to a network
+	// that holds many honest nodes (a cloud region), so the limit is a share of
+	// the usual outbound target, not one connection as in some other nodes.
+	defaultMaxOutboundPerNetwork = 8
 )
 
 type connManager struct {
@@ -36,6 +53,109 @@ type connManager struct {
 	maxPeers       int
 	checkInterval  time.Duration
 	logger         *slog.Logger
+
+	// maxOutboundPerGroup is the number of outbound connections to one address
+	// group that fillOutbound will have (see defaultMaxOutboundPerGroup).
+	maxOutboundPerGroup int
+	// maxOutboundPerNetwork is the same for one network (see
+	// defaultMaxOutboundPerNetwork).
+	maxOutboundPerNetwork int
+
+	// failures is what the manager itself remembers of the dials that failed, per
+	// address: a refused address is not dialed again at every check (ledger
+	// PL-OPS-01). It is memory only and bounded (see noteDialFailure).
+	failMu   sync.Mutex
+	failures map[string]dialFailure
+}
+
+// dialFailure is the failed dials of one address in a row, and when the next dial
+// of it is due.
+type dialFailure struct {
+	count int
+	next  time.Time
+	seen  time.Time
+}
+
+const (
+	// dialFailureBase is the wait after the first failed dial of an address; it
+	// doubles with each further one in a row, up to dialFailureMax for an address
+	// nobody named and dialFailureMaxConfigured for one in the config (a seed, a
+	// bootnode, a persistent peer): the link between the two validators is one of
+	// them, and it must be found again within seconds when the other validator
+	// comes back. A success clears the count.
+	dialFailureBase          = 3 * time.Second
+	dialFailureMax           = 30 * time.Minute
+	dialFailureMaxConfigured = 10 * time.Second
+
+	// maxTrackedDialFailures bounds the table: the addresses come from the peer
+	// store, which remote peers feed.
+	maxTrackedDialFailures = 4096
+)
+
+// dialBackoff is the wait after the count-th failed dial in a row.
+func dialBackoff(count int, configured bool) time.Duration {
+	limit := dialFailureMax
+	if configured {
+		limit = dialFailureMaxConfigured
+	}
+	wait := dialFailureBase
+	for i := 1; i < count; i++ {
+		wait *= 2
+		if wait >= limit {
+			return limit
+		}
+	}
+	if wait > limit {
+		return limit
+	}
+	return wait
+}
+
+// dialDue reports whether a dial of addr is allowed now: it has not failed, or its
+// wait after the failures in a row has run out.
+func (m *connManager) dialDue(addr string) bool {
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	f, ok := m.failures[addr]
+	return !ok || !m.now().Before(f.next)
+}
+
+// noteDialFailure records a failed dial of addr and sets when the next one is due.
+func (m *connManager) noteDialFailure(addr string, configured bool) {
+	now := m.now()
+	m.failMu.Lock()
+	defer m.failMu.Unlock()
+	if m.failures == nil {
+		m.failures = make(map[string]dialFailure)
+	}
+	f := m.failures[addr]
+	f.count++
+	f.next = now.Add(dialBackoff(f.count, configured))
+	f.seen = now
+	m.failures[addr] = f
+	if len(m.failures) > maxTrackedDialFailures {
+		// Drop what has not been tried for the longest.
+		var oldest string
+		var oldestSeen time.Time
+		for key, entry := range m.failures {
+			if key == addr {
+				continue
+			}
+			if oldest == "" || entry.seen.Before(oldestSeen) {
+				oldest, oldestSeen = key, entry.seen
+			}
+		}
+		if oldest != "" {
+			delete(m.failures, oldest)
+		}
+	}
+}
+
+// clearDialFailure forgets the failures of addr after a connection to it.
+func (m *connManager) clearDialFailure(addr string) {
+	m.failMu.Lock()
+	delete(m.failures, addr)
+	m.failMu.Unlock()
 }
 
 func newConnManager(server *Server) *connManager {
@@ -59,6 +179,9 @@ func newConnManager(server *Server) *connManager {
 		maxPeers:       server.cfg.MaxPeers,
 		checkInterval:  defaultConnmgrCheckInterval,
 		logger:         slog.Default(),
+
+		maxOutboundPerGroup:   defaultMaxOutboundPerGroup,
+		maxOutboundPerNetwork: defaultMaxOutboundPerNetwork,
 	}
 	if mgr.now == nil {
 		mgr.now = time.Now
@@ -228,7 +351,7 @@ func (m *connManager) ensureReady(seed seedEndpoint) bool {
 			return false
 		}
 		if m.store != nil {
-			entry := PeerstoreEntry{Addr: seed.Address, NodeID: seed.NodeID}
+			entry := PeerstoreEntry{Addr: seed.Address, NodeID: seed.NodeID, Source: peerSourceConfigured}
 			if err := m.store.Put(entry); err != nil {
 				m.log().Error("Persist seed failed",
 					logging.MaskField("seed_address", seed.Address),
@@ -357,7 +480,11 @@ func (m *connManager) fillOutbound() {
 	if needed <= 0 {
 		return
 	}
-	candidates := m.selectDialCandidates(needed * 2)
+	// The window of candidates is wider than the number of dials needed: those over
+	// the caps below are skipped, and a crowd of candidates of one network that rank
+	// first must not keep the others from being tried.
+	candidates := m.selectDialCandidates(dialCandidateWindow(needed))
+	groups := m.outboundGroupCounts()
 	count := 0
 	for _, entry := range candidates {
 		if count >= needed {
@@ -367,12 +494,81 @@ func (m *connManager) fillOutbound() {
 		if addr == "" {
 			continue
 		}
+		host := remoteHost(addr)
+		exempt := s.exemptFromAddressLimits(host)
+		addrKey, netKey := outboundGroupKeys(host)
+		if !exempt {
+			if m.maxOutboundPerGroup > 0 && groups[addrKey] >= m.maxOutboundPerGroup {
+				continue
+			}
+			if m.maxOutboundPerNetwork > 0 && groups[netKey] >= m.maxOutboundPerNetwork {
+				continue
+			}
+		}
 		if !m.reserveDial(addr) {
 			continue
+		}
+		if !exempt {
+			groups[addrKey]++
+			groups[netKey]++
 		}
 		count++
 		go m.dialAddress(entry)
 	}
+}
+
+// outboundGroupKeys are the keys under which an outbound connection to host is
+// counted: its address group (see addrGroup) and its network (see netGroup). The
+// two kinds of key cannot collide.
+func outboundGroupKeys(host string) (addrKey, netKey string) {
+	return "addr|" + addrGroup(host), "net|" + netGroup(host)
+}
+
+// netGroup is the key the per-network outbound limit counts by: an IPv4 address
+// as its /16 network (an IPv4-mapped IPv6 address as the IPv4 address it stands
+// for) and an IPv6 address as its /48 network, the size of a site's allocation.
+// A host that is not an IP address is its own group.
+func netGroup(host string) string {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return host
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.Mask(net.CIDRMask(16, 32)).String()
+	}
+	return ip.Mask(net.CIDRMask(48, 128)).String()
+}
+
+// outboundGroupCounts counts, per address group, the outbound connections that
+// exist and the dials that are in flight.
+func (m *connManager) outboundGroupCounts() map[string]int {
+	counts := make(map[string]int)
+	s := m.server
+	if s == nil {
+		return counts
+	}
+	s.mu.RLock()
+	for _, peer := range s.peers {
+		if peer == nil || peer.inbound {
+			continue
+		}
+		if host := remoteHost(peer.remoteAddr); !s.exemptFromAddressLimits(host) {
+			addrKey, netKey := outboundGroupKeys(host)
+			counts[addrKey]++
+			counts[netKey]++
+		}
+	}
+	s.mu.RUnlock()
+	s.dialMu.Lock()
+	for addr := range s.pendingDial {
+		if host := remoteHost(addr); !s.exemptFromAddressLimits(host) {
+			addrKey, netKey := outboundGroupKeys(host)
+			counts[addrKey]++
+			counts[netKey]++
+		}
+	}
+	s.dialMu.Unlock()
+	return counts
 }
 
 func (m *connManager) dialAddress(entry PeerstoreEntry) {
@@ -382,11 +578,14 @@ func (m *connManager) dialAddress(entry PeerstoreEntry) {
 	}
 	defer m.releaseDial(addr)
 	if err := m.server.Connect(addr); err != nil {
+		m.noteDialFailure(addr, entry.Source == peerSourceConfigured || m.server.isPersistent(addr))
 		m.log().Warn("Connection manager dial failed",
 			logging.MaskField("peer_address", addr),
 			slog.Any("error", err))
 		m.server.scheduleReconnect(addr)
+		return
 	}
+	m.clearDialFailure(addr)
 }
 
 func (m *connManager) reserveDial(addr string) bool {
@@ -427,7 +626,25 @@ func (m *connManager) selectDialCandidates(limit int) []PeerstoreEntry {
 
 	now := m.now()
 	entries := m.peerstoreEntries()
+	// The order of dialing (ledger PL-EXT-105): the anchors, the last peers this
+	// node reached by dialing them, then the peers the operator named, then those
+	// this node has reached before, and last the addresses that only an inbound
+	// peer has claimed. A peer can raise its own score by connecting again and
+	// again, so the score only orders peers of the same kind.
+	anchors := anchorNodeIDs(entries, dialAnchors)
 	sort.Slice(entries, func(i, j int) bool {
+		_, ai := anchors[entries[i].NodeID]
+		_, aj := anchors[entries[j].NodeID]
+		if ai != aj {
+			return ai
+		}
+		if ai && !entries[i].LastOutbound.Equal(entries[j].LastOutbound) {
+			// Both are anchors: the one reached last is dialed first.
+			return entries[i].LastOutbound.After(entries[j].LastOutbound)
+		}
+		if ri, rj := peerSourceRank(entries[i].Source), peerSourceRank(entries[j].Source); ri != rj {
+			return ri > rj
+		}
 		if entries[i].Score == entries[j].Score {
 			return entries[i].LastSeen.After(entries[j].LastSeen)
 		}
@@ -448,6 +665,12 @@ func (m *connManager) selectDialCandidates(limit int) []PeerstoreEntry {
 			continue
 		}
 		if m.server.isBanned(entry.NodeID) {
+			continue
+		}
+		// An address that failed lately waits for its turn (PL-OPS-01); it is left
+		// out here, so that a crowd of dead addresses does not fill the window and
+		// keep the live ones from being tried.
+		if !m.dialDue(addr) {
 			continue
 		}
 		if m.store != nil {
@@ -478,12 +701,59 @@ func (m *connManager) selectDialCandidates(limit int) []PeerstoreEntry {
 		if seed.NodeID != "" && m.server.isBanned(seed.NodeID) {
 			continue
 		}
-		results = append(results, PeerstoreEntry{Addr: addr, NodeID: seed.NodeID})
+		if !m.dialDue(addr) {
+			continue
+		}
+		results = append(results, PeerstoreEntry{Addr: addr, NodeID: seed.NodeID, Source: peerSourceConfigured})
 	}
 	if len(results) > limit {
 		return results[:limit]
 	}
 	return results
+}
+
+// minDialCandidateWindow is the least number of candidates fillOutbound looks at in
+// one round; the peer store holds at most a few thousand entries, so the look is
+// cheap.
+const minDialCandidateWindow = 256
+
+// dialCandidateWindow is how many candidates fillOutbound asks for when it needs
+// the given number of dials.
+func dialCandidateWindow(needed int) int {
+	if window := needed * 2; window > minDialCandidateWindow {
+		return window
+	}
+	return minDialCandidateWindow
+}
+
+// dialAnchors is how many of the peers last reached by an outbound connection
+// are dialed before all others after a restart.
+const dialAnchors = 2
+
+// anchorNodeIDs returns the node IDs of the n entries with the latest completed
+// outbound connection. Ties go to the lower node ID, so that the choice does not
+// depend on map order.
+func anchorNodeIDs(entries []PeerstoreEntry, n int) map[string]struct{} {
+	out := make(map[string]struct{}, n)
+	if n <= 0 {
+		return out
+	}
+	reached := make([]PeerstoreEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.LastOutbound.IsZero() && entry.NodeID != "" {
+			reached = append(reached, entry)
+		}
+	}
+	sort.Slice(reached, func(i, j int) bool {
+		if reached[i].LastOutbound.Equal(reached[j].LastOutbound) {
+			return reached[i].NodeID < reached[j].NodeID
+		}
+		return reached[i].LastOutbound.After(reached[j].LastOutbound)
+	})
+	for i := 0; i < len(reached) && i < n; i++ {
+		out[reached[i].NodeID] = struct{}{}
+	}
+	return out
 }
 
 func seedKey(seed seedEndpoint) string {

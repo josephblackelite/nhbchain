@@ -121,13 +121,68 @@ func TestARealDestinationStillLocks(t *testing.T) {
 	if err := f.send("alice", types.TxTypeBridgeLock, wei(5), bridgeLockPayload{DestChain: bridgeTestChain, Dest: otherDest}); err != nil {
 		t.Fatalf("a lock to an ordinary address: %v", err)
 	}
-	// The all-ones address and the address whose last byte alone is set are ordinary destinations.
-	for _, dest := range []string{"0x" + strings.Repeat("ff", 20), "0x" + strings.Repeat("00", 19) + "01"} {
+	// The all-ones address, an address whose first byte alone is set and the first address above the reserved range (0x10000)
+	// are ordinary destinations. (The address whose last byte alone is set is a precompile of every EVM chain: refused, see
+	// TestAReservedLowDestinationIsRefusedBeforeTheDebit.)
+	for _, dest := range []string{"0x" + strings.Repeat("ff", 20), "0x01" + strings.Repeat("00", 19), "0x" + strings.Repeat("00", 17) + "010000"} {
 		if err := f.send("alice", types.TxTypeBridgeLock, wei(1), bridgeLockPayload{DestChain: bridgeTestChain, Dest: dest}); err != nil {
 			t.Fatalf("a lock to %s: %v", dest, err)
 		}
 	}
 	f.checkInvariants("after ordinary locks")
+}
+
+// A token that itself sits in the reserved range is still reported as the token contract (that refusal comes first), and an
+// address in the range that is not the token is reported as reserved.
+func TestTheTokenContractRefusalComesBeforeTheReservedRange(t *testing.T) {
+	f := newSenderFixture(t)
+	lowToken := [20]byte{19: 5}
+	p := f.defaultParams(100)
+	p.Destinations = []BridgeDestination{{Chain: bridgeTestChain, Token: lowToken}}
+	f.sp.SetBridge(BridgeSettings{ActivationHeight: 100, Params: []BridgeParams{p}})
+	if err := f.send("alice", types.TxTypeBridgeLock, wei(1), bridgeLockPayload{DestChain: bridgeTestChain, Dest: "0x" + strings.Repeat("00", 19) + "05"}); !errors.Is(err, ErrBridgeInvalidPayload) || !strings.Contains(err.Error(), "token contract") {
+		t.Fatalf("a lock to a token that sits in the reserved range: %v, want the token contract named", err)
+	}
+	if err := f.send("alice", types.TxTypeBridgeLock, wei(1), bridgeLockPayload{DestChain: bridgeTestChain, Dest: "0x" + strings.Repeat("00", 19) + "06"}); !errors.Is(err, ErrBridgeInvalidPayload) || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("a lock to another reserved address: %v, want a reserved address named", err)
+	}
+}
+
+// The eighth outside review, item 15: every precompile of an EVM chain lives in the lowest addresses, and a token minted to one
+// can never be spent, so a destination below 0x10000 is refused before the debit, like the zero address.
+func TestAReservedLowDestinationIsRefusedBeforeTheDebit(t *testing.T) {
+	f := newSenderFixture(t)
+	aliceBefore, _ := f.balances(f.addr["alice"])
+	nonceBefore := f.nonceOf("alice")
+	for name, dest := range map[string]string{
+		"ecrecover, the address whose last byte alone is 1": "0x" + strings.Repeat("00", 19) + "01",
+		"sha256":                               "0x" + strings.Repeat("00", 19) + "02",
+		"the last precompile of 0x0a":          "0x" + strings.Repeat("00", 19) + "0a",
+		"a precompile on some rollups (0x100)": "0x" + strings.Repeat("00", 18) + "0100",
+		"the last reserved address":            "0x" + strings.Repeat("00", 18) + "ffff",
+	} {
+		err := f.send("alice", types.TxTypeBridgeLock, wei(10), bridgeLockPayload{DestChain: bridgeTestChain, Dest: dest})
+		if !errors.Is(err, ErrBridgeInvalidPayload) || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("%s (%s): %v, want ErrBridgeInvalidPayload naming a reserved address", name, dest, err)
+		}
+	}
+	aliceAfter, _ := f.balances(f.addr["alice"])
+	if aliceBefore.Cmp(aliceAfter) != 0 || f.nonceOf("alice") != nonceBefore {
+		t.Fatalf("a refused lock changed alice's balance or nonce")
+	}
+	status, _ := f.sp.BridgeStatus()
+	if status.LockedWei.Sign() != 0 || status.NextLockID != 1 || status.EscrowBalanceWei.Sign() != 0 {
+		t.Fatalf("a refused lock left a trace: %+v", status)
+	}
+	// The same on the other served chain, and from a sender the list refuses: the destination is judged before the sender.
+	if err := f.send("alice", types.TxTypeBridgeLock, wei(1), bridgeLockPayload{DestChain: bridgeSecondChain, Dest: "0x" + strings.Repeat("00", 19) + "01"}); !errors.Is(err, ErrBridgeInvalidPayload) {
+		t.Fatalf("a precompile destination on the second chain: %v", err)
+	}
+	f.setParams(f.onlySenders("relayer"))
+	if err := f.send("alice", types.TxTypeBridgeLock, wei(1), bridgeLockPayload{DestChain: bridgeTestChain, Dest: "0x" + strings.Repeat("00", 19) + "09"}); !errors.Is(err, ErrBridgeInvalidPayload) {
+		t.Fatalf("an unlisted sender to a precompile destination: %v, want ErrBridgeInvalidPayload", err)
+	}
+	f.checkInvariants("after refused locks to reserved addresses")
 }
 
 // ---- A: no zero signer or guardian

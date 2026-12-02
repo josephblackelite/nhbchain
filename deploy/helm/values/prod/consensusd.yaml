@@ -57,8 +57,8 @@ config:
     SaleReferenceActivationHeight = 0
     SaleReferenceMaxAgeSeconds = 0
     SaleReferenceMaxStepBps = 0
-    ZNHBCurveScaleActivationHeight = 0
-    ZNHBCurveScaleFactor = 0
+    ZNHBCurveScaleActivationHeight = 3139000
+    ZNHBCurveScaleFactor = 10
     [mempool]
     MaxTransactions = 20000
     [p2p]

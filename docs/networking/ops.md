@@ -27,6 +27,12 @@ Operational notes for the P2P layer, taken from the code. Settings live in the
 
 ## Bootnodes and persistent peers
 
+- **A node must name at least one peer it trusts.** The shipped `config.toml` has
+  both lists empty, so a node started from it reserves no slot for any honest peer
+  and nothing keeps a stranger who holds the inbound slots from cutting it off from
+  every honest peer. Put the `host:port` of a peer you know in `Bootnodes` and in
+  `PersistentPeers` before you expose the node; a validator names its fellow
+  validators.
 - `Bootnodes` and `PersistentPeers` are `host:port` strings. Both are trimmed,
   de-duplicated and sorted at start. The node dials each entry at start-up and,
   if a dial fails or a persistent outbound peer disconnects, retries with a

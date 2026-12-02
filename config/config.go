@@ -524,6 +524,12 @@ type Config struct {
 	// default) = never, which both live validators run with. A chain rule: set the same height
 	// on every validator, above the chain tip, with all of them restarted together. See
 	// core.ValidatorRules and governance.Engine.SetStakeVoting.
+	//
+	// WHEN TO CHOOSE THE HEIGHT (PL-EXT-140): the power is frozen into a ballot when it is cast
+	// and the tally reads the ballots as they were frozen. A ballot cast BEFORE the height keeps
+	// its engagement power after it, so a proposal whose voting window straddles the height can
+	// still be passed by a wallet with no stake. Set the height only when no proposal is in its
+	// voting window, and check the list of open proposals first.
 	GovernanceStakeVotingActivationHeight uint64 `toml:"GovernanceStakeVotingActivationHeight"`
 	// EscrowEnvelopeChainBindingActivationHeight is the first block height from which
 	// the signed payload of a delegated escrow create, release, refund or dispute, and
@@ -849,7 +855,9 @@ type Config struct {
 	// is the curve's table times ZNHBCurveScaleFactor, exactly (PL-BC-E). The tranche the
 	// sale is on, the amount sold and the Sale Pool do not change: the next unit costs
 	// factor times what it would have, and a unit already sold stays sold at the price
-	// it was sold at. 0 (the default) leaves the curve as it was at every height. When it
+	// it was sold at. 0 leaves the curve as it was at every height, which is NOT what the
+	// live validators run: they run 3139000 and 10, and so must every node that follows
+	// the network (the shipped config.toml carries them; ledger PL-EXT-151). When it
 	// is set ZNHBCurveScaleFactor must be 2 to 1000 or the node refuses to start. A chain
 	// rule: set the same two values on every validator, above the chain tip, with all of
 	// them restarted together. See core/znhb_curve_scale.go.

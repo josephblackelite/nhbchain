@@ -26,6 +26,9 @@ type TLSConfig struct {
 	KeyPath       string `yaml:"key"`
 	ClientCAPath  string `yaml:"client_ca"`
 	AllowInsecure bool   `yaml:"allow_insecure"`
+	// AllowInsecureRemoteNode lets allow_insecure (which also switches the node certificate check off) be combined
+	// with a node_rpc_url that is not loopback; off by default (ledger PL-EXT-148).
+	AllowInsecureRemoteNode bool `yaml:"allow_insecure_remote_node"`
 }
 
 // AuthConfig lists the authenticators accepted by the service.

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // Read-only views of the bridge and the native pool for the RPC server (ledger PL-BC-C, PL-BC-B). Each reads a copy of
@@ -23,7 +25,16 @@ func (n *Node) readProcessor() (*StateProcessor, error) {
 type BridgeReadPoint struct {
 	Height    uint64
 	BlockHash string
+	// EffectiveHeight is the height the rules in the answer were evaluated at: the block after the one the state was read from
+	// (the answer is what the NEXT block would see, so a rotation that starts at Height+1, the window index of that block and a
+	// release that is due in it are already in force; ledger PL-BC-R6-08, the eighth outside review, item 19). It is Height+1
+	// whenever there is a chain, and 1 for a node with none.
+	EffectiveHeight uint64
 }
+
+// resetReadCopyToRoot puts a read's own copy of the state back to a committed root. It is a variable so that a test can make the
+// reset fail.
+var resetReadCopyToRoot = func(sp *StateProcessor, root common.Hash) error { return sp.ResetToRoot(root) }
 
 // readProcessorPoint copies the state and names the block the copy belongs to. A block is applied to a copy of the state
 // and the node's state is replaced, and the chain's head moved, while the state lock is held (commitBlock), so under the
@@ -44,6 +55,7 @@ func (n *Node) readProcessorPoint() (*StateProcessor, BridgeReadPoint, error) {
 	}
 	// With no block yet the read looks at height 1 at the epoch start: a read never needs the machine's clock.
 	height, stamp := uint64(1), time.Unix(0, 0).UTC()
+	point.EffectiveHeight = 1
 	if n.chain != nil {
 		if head := n.chain.CurrentHeader(); head != nil {
 			hash, err := head.Hash()
@@ -51,7 +63,19 @@ func (n *Node) readProcessorPoint() (*StateProcessor, BridgeReadPoint, error) {
 				return nil, point, fmt.Errorf("hash the head block: %w", err)
 			}
 			height, stamp = head.Height+1, time.Unix(head.Timestamp, 0).UTC()
-			point = BridgeReadPoint{Height: head.Height, BlockHash: "0x" + hex.EncodeToString(hash)}
+			point = BridgeReadPoint{Height: head.Height, BlockHash: "0x" + hex.EncodeToString(hash), EffectiveHeight: head.Height + 1}
+			// The node's working state can hold writes that no block carries (the node's own state writes, and the migration of a
+			// legacy-format account that a read causes); the node clears them only when it validates or commits another block. The
+			// answer is the committed state of the block the point names, so a copy that differs from the head's declared root is
+			// put back to that root: the copy is this call's own, the node's state is untouched (ledger PL-BC-R6-08, the eighth
+			// outside review, item 19).
+			if len(head.StateRoot) > 0 {
+				if root := common.BytesToHash(head.StateRoot); copyOf.PendingRoot() != root {
+					if err := resetReadCopyToRoot(copyOf, root); err != nil {
+						return nil, point, fmt.Errorf("read the committed state of block %d: %w", head.Height, err)
+					}
+				}
+			}
 		}
 	}
 	copyOf.BeginBlock(height, stamp)

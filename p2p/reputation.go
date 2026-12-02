@@ -30,6 +30,13 @@ type ReputationConfig struct {
 	// quarter of the table is under a ban, in which case the least recently
 	// updated banned peer goes first. Zero selects the default.
 	MaxRecords int
+	// MaxScore caps how high a peer's standing can climb. Every valid message
+	// adds a point, so without a cap a peer that only sends valid messages could
+	// pile up a standing far above the ban threshold and then misbehave for a long
+	// time before it is banned (ledger PL-EXT-84, item (a)). Zero selects the ban
+	// threshold, so that good standing can offset at most one ban's worth of
+	// penalties; with no ban threshold it selects the peer store's own maximum.
+	MaxScore int
 }
 
 // ReputationStatus represents the state of a peer after an adjustment.
@@ -75,6 +82,13 @@ func NewReputationManager(cfg ReputationConfig) *ReputationManager {
 	if cfg.MaxRecords <= 0 {
 		cfg.MaxRecords = defaultReputationMaxRecords
 	}
+	if cfg.MaxScore <= 0 {
+		if cfg.BanScore > 0 {
+			cfg.MaxScore = cfg.BanScore
+		} else {
+			cfg.MaxScore = int(peerstoreMaxScore)
+		}
+	}
 	return &ReputationManager{cfg: cfg, records: make(map[string]*reputationRecord)}
 }
 
@@ -90,6 +104,9 @@ func (m *ReputationManager) Adjust(id string, delta int, now time.Time, persiste
 
 	m.applyDecayLocked(rec, now)
 	rec.score += float64(delta)
+	if ceiling := float64(m.cfg.MaxScore); rec.score > ceiling {
+		rec.score = ceiling
+	}
 	rec.updatedAt = now
 
 	status := m.composeStatusLocked(rec, now)

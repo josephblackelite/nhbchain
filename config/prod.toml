@@ -50,8 +50,8 @@ EpochSettlementFailsafeActivationHeight = 2770000
 SaleReferenceActivationHeight = 0
 SaleReferenceMaxAgeSeconds = 0
 SaleReferenceMaxStepBps = 0
-ZNHBCurveScaleActivationHeight = 0
-ZNHBCurveScaleFactor = 0
+ZNHBCurveScaleActivationHeight = 3139000
+ZNHBCurveScaleFactor = 10
 
 # The node terminates TLS for the RPC and requires client certificates. These
 # keys must stay above the first table header: below one they belong to that
@@ -71,6 +71,9 @@ MaxInbound = 60
 MaxOutbound = 30
 MinPeers = 12
 OutboundPeers = 16
+# A node must name at least one peer it trusts: put that peer's host:port in Bootnodes and in PersistentPeers.
+# With both lists empty, as shipped, nothing is reserved for an honest peer and a stranger who fills the
+# inbound slots can cut the node off from every honest peer (ledger PL-EXT-105).
 Bootnodes = []
 PersistentPeers = []
 Seeds = []

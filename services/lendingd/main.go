@@ -109,6 +109,8 @@ func main() {
 		SharedSecretValue:  cfg.SharedSecretValue,
 		TLSClientCAFile:    cfg.TLS.ClientCAPath,
 		AllowInsecure:      cfg.TLS.AllowInsecure,
+
+		AllowInsecureRemoteNode: cfg.TLS.AllowInsecureRemoteNode,
 	})
 	if err != nil {
 		log.Fatalf("create rpc client: %v", err)
