@@ -52,6 +52,11 @@ SaleReferenceMaxAgeSeconds = 0
 SaleReferenceMaxStepBps = 0
 ZNHBCurveScaleActivationHeight = 3139000
 ZNHBCurveScaleFactor = 10
+EscrowEnvelopeChainBindingActivationHeight = 3338000
+PaymasterSponsorBindingActivationHeight = 3338000
+LendingRefPriceGuardsActivationHeight = 3338000
+LendingRefPriceMaxAheadSeconds = 300
+LendingRefPriceMaxAgeSeconds = 3600
 
 # The node terminates TLS for the RPC and requires client certificates. These
 # keys must stay above the first table header: below one they belong to that
