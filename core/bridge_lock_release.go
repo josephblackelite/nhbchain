@@ -187,6 +187,23 @@ func loadBridgeSeq(m *nhbstate.Manager) (uint64, error) {
 	return seq, nil
 }
 
+// bridgeReservedDestinationEnd is the first destination address that is not reserved: every address below it (the zero
+// address, and the precompiled contracts that every EVM chain keeps in its lowest addresses) is refused as a destination, since
+// a token minted there can never be spent. No real account has such an address. There is no list that is right for every
+// chain, so the whole low range is refused (the eighth outside review, item 15).
+const bridgeReservedDestinationEnd = 0x10000
+
+// bridgeReservedDestination reports whether dest is below bridgeReservedDestinationEnd: the 18 leading bytes are zero and
+// only the last two (a 16-bit number, so always below 0x10000) can differ.
+func bridgeReservedDestination(dest [20]byte) bool {
+	for _, b := range dest[:18] {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (sp *StateProcessor) bridgeIsAdminWallet(addr []byte) bool {
 	return sp.hasAdminWallet && bytes.Equal(addr, sp.adminWallet[:])
 }
@@ -230,6 +247,8 @@ func (sp *StateProcessor) applyBridgeLockTransaction(tx *types.Transaction, send
 		return fmt.Errorf("%w: the destination is the zero address", ErrBridgeInvalidPayload)
 	} else if dest == served.Token {
 		return fmt.Errorf("%w: the destination is the token contract itself", ErrBridgeInvalidPayload)
+	} else if bridgeReservedDestination(dest) {
+		return fmt.Errorf("%w: the destination is a reserved address below 0x%x (the precompiles of an EVM chain live there; a mint to one can never be spent)", ErrBridgeInvalidPayload, bridgeReservedDestinationEnd)
 	}
 	// Only a sender the rules in force allow can lock: a deposit from anyone else would be refused by every relayer and could
 	// not be paid, and there is no refund (outside review of 2026-11-26, R5-11 and R5-4(c); owner's order).
@@ -242,7 +261,7 @@ func (sp *StateProcessor) applyBridgeLockTransaction(tx *types.Transaction, send
 	if sp.bridgeIsAdminWallet(sender) {
 		return ErrBridgeAdminWallet
 	}
-	if max := sp.bridge.MaxLockWei; max != nil && tx.Value.Cmp(max) > 0 {
+	if max := sp.bridge.maxLockAt(sp.blockHeight()); max != nil && tx.Value.Cmp(max) > 0 {
 		return ErrBridgeAboveMax
 	}
 	manager := nhbstate.NewManager(sp.Trie)
@@ -390,10 +409,10 @@ func (sp *StateProcessor) BridgeStatus() (*BridgeStatusView, error) {
 		PendingWei:       new(big.Int).Set(totals.Pending),
 	}
 	view.EscrowCovered = view.EscrowBalanceWei.Cmp(view.OutstandingWei) >= 0
-	if sp.bridge.MaxLockWei != nil {
-		view.MaxLockWei = new(big.Int).Set(sp.bridge.MaxLockWei)
-	}
 	height := sp.blockHeight()
+	if lockCap := sp.bridge.maxLockAt(height); lockCap != nil {
+		view.MaxLockWei = new(big.Int).Set(lockCap)
+	}
 	for i := range sp.bridge.Params {
 		if sp.bridge.Params[i].FromHeight > height {
 			view.NextRotation = sp.bridge.Params[i].FromHeight

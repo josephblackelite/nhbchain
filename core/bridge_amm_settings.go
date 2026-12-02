@@ -40,6 +40,10 @@ type BridgeParams struct {
 	// A rule set that has neither (only a test can build one) lets nobody lock.
 	LockSenders   [][20]byte
 	AnyLockSender bool
+	// MaxLockWei, when not nil, is the cap on one lock from FromHeight on: it replaces the cap of the rule set before it (the
+	// base BridgeSettings.MaxLockWei for the first, which never sets one). A rotation that leaves it nil leaves the cap as it was.
+	// It is how the cap is lowered at a future height (the eighth outside review, item 37). See BridgeSettings.maxLockAt.
+	MaxLockWei *big.Int
 }
 
 // BridgeDestination is one served outside chain (eip155:<id>) and the wrapped token contract on it.
@@ -79,7 +83,7 @@ func (p BridgeParams) clone() BridgeParams {
 	p.Signers = append([][20]byte(nil), p.Signers...)
 	p.LockSenders = append([][20]byte(nil), p.LockSenders...)
 	p.Destinations = append([]BridgeDestination(nil), p.Destinations...)
-	for _, f := range []**big.Int{&p.MaxReleaseWei, &p.WindowCapWei, &p.DelayAboveWei} {
+	for _, f := range []**big.Int{&p.MaxReleaseWei, &p.WindowCapWei, &p.DelayAboveWei, &p.MaxLockWei} {
 		if *f != nil {
 			*f = new(big.Int).Set(*f)
 		}
@@ -97,6 +101,21 @@ func (b BridgeSettings) paramsAt(height uint64) *BridgeParams {
 		}
 	}
 	return found
+}
+
+// maxLockAt is the cap on one lock at height: the base MaxLockWei, replaced by the cap of every rotation up to and including the
+// one in force that names one (a rotation that names none leaves it as it was). nil = no cap (only a test can build that).
+func (b BridgeSettings) maxLockAt(height uint64) *big.Int {
+	cur := b.MaxLockWei
+	for i := range b.Params {
+		if b.Params[i].FromHeight > height {
+			break
+		}
+		if b.Params[i].MaxLockWei != nil {
+			cur = b.Params[i].MaxLockWei
+		}
+	}
+	return cur
 }
 
 // AmmSettings are the chain rules of the native ZNHB/NHB pool (ledger PL-BC-B), parsed from config.AmmConfig.
@@ -284,6 +303,11 @@ func parseBridgeParams(name string, fromHeight uint64, signers []string, thresho
 		if err != nil {
 			return BridgeParams{}, err
 		}
+		if addr == ([20]byte{}) {
+			// Nobody holds the zero address, so a list made only of it would start a chain on which nobody can lock (the eighth
+			// outside review, item 46); a signer or a guardian that is the zero address is refused for the same reason.
+			return BridgeParams{}, fmt.Errorf("%s LockSenders[%d] is the zero address: no key can lock from it", name, i)
+		}
 		if seenSenders[addr] {
 			return BridgeParams{}, fmt.Errorf("%s LockSenders[%d] repeats an address", name, i)
 		}
@@ -341,6 +365,16 @@ func BridgeAmmSettingsFromConfig(cfg *config.Config) (BridgeSettings, AmmSetting
 				r.WindowBlocks, r.WindowCapZNHBWei, r.DelayAboveZNHBWei, r.DelayBlocks, r.Destinations, r.LockSenders, r.AnyLockSender)
 			if err != nil {
 				return BridgeSettings{}, AmmSettings{}, err
+			}
+			if strings.TrimSpace(r.MaxLockZNHBWei) != "" {
+				lockCap, err := parseSettingWei(name+" MaxLockZNHBWei", r.MaxLockZNHBWei)
+				if err != nil {
+					return BridgeSettings{}, AmmSettings{}, err
+				}
+				if lockCap == nil || lockCap.Sign() == 0 {
+					return BridgeSettings{}, AmmSettings{}, fmt.Errorf("%s MaxLockZNHBWei must be above zero when it is given: a cap of zero refuses every lock", name)
+				}
+				rot.MaxLockWei = lockCap
 			}
 			// The release window of a block is counted under a key made of the window length and the window's index
 			// (bridge/win/<blocks>/<index>), so a rotation that changes the length starts the new windows empty: debits

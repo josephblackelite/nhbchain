@@ -524,9 +524,12 @@ senderless design of `main` is ever brought here, its own registry namespace (co
   total and costs one transaction an epoch, so a wallet with no stake could hold all of it (3,000 of 10,000
   basis points against a quorum of 2,000) and pass a proposal alone (PL-EXT-39). From the height an account
   with no stake has no voting power (`governance: voter has zero voting power`); quorum, pass threshold and the
-  tally are read as before. Ballots cast before the height keep the power they were cast with. It decides what a
-  transaction does, so it is changed only with all validators restarted together, to a height above the chain
-  tip. The reward split of POTSO is not touched. 0 (the shipped value) = never.
+  tally are read as before. Ballots cast before the height keep the power they were cast with, and that is why
+  the height is chosen only when NO proposal is in its voting window: a proposal that straddles the height can
+  still be passed by a wallet with no stake, with a ballot it cast before the height (PL-EXT-140). Check the open
+  proposals before choosing it. It decides what a transaction does, so it is changed only with all validators
+  restarted together, to a height above the chain tip. The reward split of POTSO is not touched. 0 (the shipped
+  value) = never.
 - `SlashSparesPOSHoldsActivationHeight` must be identical on every validator
   (`config/config.go`; carried as `core.ValidatorRules`). From the height a proven
   double-sign (`processPendingEvidence`) forfeits at most the offender's `LockedZNHB` less

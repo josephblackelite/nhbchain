@@ -261,7 +261,10 @@ SlashSparesPOSHoldsActivationHeight = 0
 # config/config.go; ledger PL-EXT-39). Engagement costs one transaction an epoch, so a wallet
 # with no stake can hold all of it and pass a proposal alone; from the height it has no voting
 # power. 0 = never, which is what both live validators run with. Set it identically on every
-# validator, to a height above the chain tip, restarting all of them together.
+# validator, to a height above the chain tip, restarting all of them together. Choose the
+# height only when no proposal is in its voting window: a ballot cast before the height keeps
+# its engagement power after it (ledger PL-EXT-140), so a proposal that straddles the height
+# can still be passed by a wallet with no stake. Check the open proposals first.
 GovernanceStakeVotingActivationHeight = 0
 # First block height from which the signed payload of a delegated escrow create, release,
 # refund or dispute, and the decision of an arbitration quorum, must carry this network's
@@ -408,9 +411,12 @@ SaleReferenceMaxAgeSeconds = 0
 SaleReferenceMaxStepBps = 0
 # The first block from which every price of the treasury's Genesis curve is its table times
 # ZNHBCurveScaleFactor, exactly (PL-BC-E). 0 = off. When set, the factor must be 2 to 1000.
-ZNHBCurveScaleActivationHeight = 0
+# The live validators run with 3139000 (the rule has been on since that block): a node
+# that starts from this file with 0 here prices every purchase from the Sale Pool at a tenth
+# of the network's price and computes a different state at the first one (ledger PL-EXT-151).
+ZNHBCurveScaleActivationHeight = 3139000
 # The whole number the curve's prices are multiplied by once the rule is on (10: $0.05 becomes $0.50).
-ZNHBCurveScaleFactor = 0
+ZNHBCurveScaleFactor = 10
 ValidatorKeystorePath = "validator.keystore"
 ValidatorKMSURI = ""
 ValidatorKMSEnv = ""
@@ -457,6 +463,9 @@ ClientVersion = ""
   MaxOutbound = 30
   MinPeers = 12
   OutboundPeers = 16
+  # A node must name at least one peer it trusts: put that peer's host:port in Bootnodes and in PersistentPeers.
+  # With both lists empty, as shipped, nothing is reserved for an honest peer and a stranger who fills the
+  # inbound slots can cut the node off from every honest peer (ledger PL-EXT-105).
   Bootnodes = []
   PersistentPeers = []
   Seeds = []

@@ -90,3 +90,14 @@ rollout a hard stop and is the owner's decision.
 4. Both validators started with the same binary; `check-parity` on their two digest
    files prints `ok`; the root is the same in both logs.
 5. Heights chosen as above, written down before the restart.
+6. The shipped files carry what the validators run, as soon as the setting is on the
+   validators and not only when its height has passed: `config.toml`, `config/prod.toml`,
+   `deploy/helm/values/prod/consensusd.yaml` and `cmd/nhb-snapshot/pins.go` all name the
+   height and the value, and `config/testdata/shipped_consensus_digest.golden` is
+   regenerated, and the root that `nhb-snapshot config-digest --config config.toml` prints
+   for the shipped `config.toml` is the root the validators log (that comparison, not the
+   agreement of the files with one another, is what shows a setting left behind). A joiner
+   builds from them: with 0 for a rule that is live it computes
+   another state at the first block the rule touches (the curve scale was left at 0 in
+   all of them after its height, ledger PL-EXT-151). `tests/config` checks that the files
+   and the pins agree and that the tokenomics document names the same height and factor.

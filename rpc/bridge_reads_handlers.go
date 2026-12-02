@@ -29,13 +29,18 @@ type bridgeLockResult struct {
 // bridgeReadPointResult says which committed block an answer was read from: the height of the newest block whose state the
 // answer reflects, and its header hash (0x and 64 hex digits; the genesis block is height 0). Two answers belong to one block
 // exactly when both fields are equal (ledger PL-BC-R6-08, the seventh outside review). It is part of every bridge read.
+//
+// EffectiveHeight is the height the RULES of the answer were evaluated at, readHeight + 1: the state is block readHeight's
+// committed state, but which rotation is in force, the window and its usage, "active", "paused" and "due" are what the next
+// block would see (ledger PL-BC-R6-08, the eighth outside review, item 19).
 type bridgeReadPointResult struct {
-	ReadHeight    uint64 `json:"readHeight"`
-	ReadBlockHash string `json:"readBlockHash"`
+	ReadHeight      uint64 `json:"readHeight"`
+	ReadBlockHash   string `json:"readBlockHash"`
+	EffectiveHeight uint64 `json:"effectiveHeight"`
 }
 
 func readPointResult(p core.BridgeReadPoint) bridgeReadPointResult {
-	return bridgeReadPointResult{ReadHeight: p.Height, ReadBlockHash: p.BlockHash}
+	return bridgeReadPointResult{ReadHeight: p.Height, ReadBlockHash: p.BlockHash, EffectiveHeight: p.EffectiveHeight}
 }
 
 // bridgeLockReadResult is one lock with the block it was read at (a lock inside a listing carries no point of its own: the

@@ -134,8 +134,10 @@ type ValidatorRules struct {
 
 	// ZNHBCurveScaleActivationHeight and ZNHBCurveScaleFactor (PL-BC-E): from the height
 	// every price of the Genesis curve is its table times the factor, exactly; what was
-	// sold, the tranche the sale is on and the Sale Pool do not move. 0 = never, which
-	// is what both live validators run with. See core/znhb_curve_scale.go.
+	// sold, the tranche the sale is on and the Sale Pool do not move. 0 = never. The live
+	// validators run with 3139000 and 10 (the rule has been on since block 3,139,000),
+	// and so do the shipped files: a node with 0 prices every sale at the unscaled curve
+	// and diverges at the first one (ledger PL-EXT-151). See core/znhb_curve_scale.go.
 	ZNHBCurveScaleActivationHeight uint64
 	ZNHBCurveScaleFactor           uint64
 }

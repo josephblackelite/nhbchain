@@ -273,16 +273,23 @@ func TestBridgeSettingsAreCopiedAndSurviveARebuild(t *testing.T) {
 	}
 	node := newTestNode(t)
 	node.SetBridgeAndAmm(BridgeSettings{ActivationHeight: 9, Params: []BridgeParams{testBridgeParams(9)}}, AmmSettings{ActivationHeight: 11})
+	// The eighth outside review, item 44: the admin wallet bound at start-up must survive a rebuild too.
+	admin := [20]byte{0xAD, 0x01}
 	node.stateMu.Lock()
+	node.state.SetAdminWallet(admin, true)
 	err = node.rebuildStateProcessorLocked(node.state.Trie.Root())
 	b, a := node.state.bridge.ActivationHeight, node.state.amm.ActivationHeight
 	rules := len(node.state.bridge.Params)
+	rebuiltAdmin := node.state.bridgeIsAdminWallet(admin[:])
 	node.stateMu.Unlock()
 	if err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
 	if b != 9 || a != 11 || rules != 1 {
 		t.Fatalf("a rebuilt processor holds bridge %d (%d rule sets) and pool %d, want 9 (1) and 11", b, rules, a)
+	}
+	if !rebuiltAdmin {
+		t.Fatalf("a rebuilt processor lost the admin wallet binding: the bridge would no longer refuse that wallet")
 	}
 }
 

@@ -66,12 +66,10 @@ type lockSnapshot struct {
 // on the same volume as path -- rename across volumes is not atomic (on
 // Windows it can silently degrade to copy+delete; on Linux it fails with
 // EXDEV) and this function never risks that because os.CreateTemp is asked
-// for filepath.Dir(path). What this does NOT protect against is power loss
-// (not process crash): unless the directory entry update itself is fsync'd,
-// some filesystems can lose a very recent rename across a hard power cut.
-// That is out of scope here -- the existing p2p/peerstore.go JSON-file
-// pattern this mirrors makes the same tradeoff -- so this guarantees
-// crash/restart safety, not power-loss durability.
+// for filepath.Dir(path). The directory entry is fsync'd after the rename
+// (best effort, as the vote record's write does), so the rename survives a
+// hard power cut as well as a process crash; a platform that cannot sync a
+// directory keeps the crash/restart guarantee only.
 func writeLockSnapshot(path string, snap lockSnapshot) error {
 	if path == "" {
 		return nil
@@ -107,16 +105,28 @@ func writeLockSnapshot(path string, snap lockSnapshot) error {
 		os.Remove(tmpPath)
 		return fmt.Errorf("lock snapshot: rename: %w", err)
 	}
+	// The directory entry is synced too (best effort: some platforms cannot), so the rename itself survives a power cut and
+	// not only a crash of the process, as the vote record's write already does (ledger PL-BC-R6-08, the eighth outside review,
+	// item 17).
+	syncDirectory(dir)
 	return nil
 }
 
-// readLockSnapshot loads path if present. It never returns an error for a
-// missing or corrupt file -- a missing/corrupt snapshot is treated exactly
-// like "no lock was ever recorded", which is always the safe default (an
-// unlocked validator can still only ever prevote what >=2/3 power actually
-// prevotes for; it just loses the extra safety margin this feature adds).
-// A hard I/O error reading an existing, otherwise-healthy file IS returned,
-// since that is worth surfacing rather than silently masking.
+// syncDirectory flushes a directory's entries to disk, best effort (a platform that cannot sync a directory is left with the
+// crash guarantee only). It is a variable so that a test can see that the write calls it, after the rename.
+var syncDirectory = func(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// readLockSnapshot loads path if present. A missing file is no lock (nil, nil): the usual state of a validator that has not
+// locked. A file that cannot be read, or whose content cannot be decoded, is an ERROR (the eighth outside review, item 17):
+// the caller starts without the lock all the same (an unlocked validator can still only ever prevote what at least two thirds
+// of the power prevote for, and with the owner's two validators one validator that has lost a lock cannot make a block
+// commit that the other has not also signed), but it says so as a SAFETY error and not as nothing, so that an operator and
+// an alert see that a validator started without the lock it had written.
 func readLockSnapshot(path string) (*lockSnapshot, error) {
 	if path == "" {
 		return nil, nil
@@ -130,10 +140,9 @@ func readLockSnapshot(path string) (*lockSnapshot, error) {
 	}
 	var snap lockSnapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
-		// Corrupt content (should not happen given atomic-rename writes,
-		// but a snapshot from a future/incompatible version of this file
-		// is not impossible) -- discard rather than fail startup.
-		return nil, nil
+		// Corrupt content (should not happen given atomic-rename writes, but a snapshot from a future or incompatible version
+		// of this file is not impossible).
+		return nil, fmt.Errorf("lock snapshot: decode: %w", err)
 	}
 	return &snap, nil
 }

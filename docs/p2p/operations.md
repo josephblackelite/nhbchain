@@ -5,6 +5,10 @@ Day-to-day notes for running a P2P node. Settings are in the `[p2p]` section of
 
 ## Bootnodes and persistent peers
 
+- **A node must name at least one peer it trusts** (`Bootnodes` and
+  `PersistentPeers`, `host:port`). The shipped `config.toml` ships both empty, so a
+  node started from it keeps no slot for an honest peer; see the connection-slot
+  reserve below.
 - `Bootnodes` and `PersistentPeers` are lists of `host:port` strings. The server
   trims, de-duplicates and sorts them, dials every entry at start-up, and
   retries failed or dropped connections with a delay that starts at

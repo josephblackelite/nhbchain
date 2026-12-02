@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -62,11 +63,41 @@ func TestLockSnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReadLockSnapshotMissingOrCorruptIsNeverFatal proves a missing file and
-// a corrupt/truncated file both come back as "no snapshot" (nil, nil) rather
-// than an error -- startup must never fail, and must never half-apply a
-// partial value, just because the snapshot file is absent or unreadable.
-func TestReadLockSnapshotMissingOrCorruptIsNeverFatal(t *testing.T) {
+// The directory entry is synced after the rename (the eighth outside review, item 17): the hook is called once per write, with
+// the snapshot's directory, and by then the new file is in place.
+func TestWritingALockSnapshotSyncsTheDirectoryAfterTheRename(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "polc_lock.json")
+	var calls []string
+	var presentAtCall []bool
+	previous := syncDirectory
+	syncDirectory = func(d string) {
+		calls = append(calls, d)
+		_, err := os.Stat(path)
+		presentAtCall = append(presentAtCall, err == nil)
+	}
+	defer func() { syncDirectory = previous }()
+
+	if err := writeLockSnapshot(path, lockSnapshot{Height: 3, LockedRound: 1, LockedBlockHash: []byte{9}}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if len(calls) != 1 || calls[0] != dir || !presentAtCall[0] {
+		t.Fatalf("the directory sync was called %v (file in place at the call: %v), want once with %s after the rename", calls, presentAtCall, dir)
+	}
+	// A blank path writes nothing and syncs nothing.
+	calls = nil
+	if err := writeLockSnapshot("", lockSnapshot{}); err != nil || len(calls) != 0 {
+		t.Fatalf("a blank path synced a directory: %v %v", calls, err)
+	}
+}
+
+// TestReadLockSnapshotMissingIsNoLockAndCorruptIsAnError proves a missing file
+// comes back as "no snapshot" (nil, nil) -- the usual state of a validator that
+// has not locked -- and a corrupt/truncated file comes back as an ERROR with no
+// half-applied value (the eighth outside review, item 17): the caller still
+// starts, without the lock, but says so as a SAFETY error instead of treating a
+// damaged record as no record.
+func TestReadLockSnapshotMissingIsNoLockAndCorruptIsAnError(t *testing.T) {
 	dir := t.TempDir()
 
 	missing := filepath.Join(dir, "does_not_exist.json")
@@ -80,8 +111,17 @@ func TestReadLockSnapshotMissingOrCorruptIsNeverFatal(t *testing.T) {
 		t.Fatalf("write corrupt file: %v", err)
 	}
 	snap, err = readLockSnapshot(corrupt)
-	if err != nil || snap != nil {
-		t.Fatalf("corrupt file: expected (nil, nil), got (%+v, %v)", snap, err)
+	if err == nil || snap != nil || !strings.Contains(err.Error(), "decode") {
+		t.Fatalf("corrupt file: expected (nil, a decode error), got (%+v, %v)", snap, err)
+	}
+
+	// An existing, healthy file reads back.
+	good := filepath.Join(dir, "good.json")
+	if err := writeLockSnapshot(good, lockSnapshot{Height: 5, LockedRound: 2, LockedBlockHash: []byte{1, 2, 3}}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if got, err := readLockSnapshot(good); err != nil || got == nil || got.Height != 5 || got.LockedRound != 2 {
+		t.Fatalf("a healthy file must read back, got (%+v, %v)", got, err)
 	}
 
 	if err := writeLockSnapshot("", lockSnapshot{Height: 1, LockedRound: 0}); err != nil {

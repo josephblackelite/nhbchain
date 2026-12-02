@@ -21,7 +21,13 @@ gRPC reflection is not registered.
 
 * TLS is required unless insecure mode is enabled (`--allow-insecure` /
   `LEND_ALLOW_INSECURE` / `tls.allow_insecure`). Insecure mode is accepted only on
-  a loopback listener or when `NHB_ENV=dev`.
+  a loopback listener or when `NHB_ENV=dev`. The same setting also switches off the
+  check of the node's TLS certificate (the daemon's own outbound client), so the
+  daemon refuses to start in insecure mode when the node address
+  (`LEND_NODE_RPC_URL` / `node_rpc_url`) is not a loopback address, unless
+  `--allow-insecure-remote-node` / `LEND_ALLOW_INSECURE_REMOTE_NODE` /
+  `tls.allow_insecure_remote_node` is also set; do not set it unless nobody can sit
+  on the path to the node.
 * The seven mutating methods (`SupplyAsset`, `WithdrawAsset`, `BorrowAsset`,
   `RepayAsset`, `DepositCollateral`, `WithdrawCollateral`, `Liquidate`) require
   authentication: an API token in the `authorization: Bearer <token>` or

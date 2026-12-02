@@ -177,6 +177,12 @@ func NewBlockchain(db storage.Database, genesisPath string, allowAutogenesis boo
 
 	genesisHash, err := db.Get(genesisKey)
 	if err != nil {
+		// Only a key that is not there starts a new chain. Any other error (an I/O fault, a closed or damaged store) says nothing
+		// about whether the key exists, and going on would write the genesis block's tip and height over a chain that is stored
+		// there (ledger PL-BC-R6-08, the eighth outside review, item 20).
+		if !isKeyNotFound(err) {
+			return nil, fmt.Errorf("read the genesis key: %w", err)
+		}
 		trimmedPath := strings.TrimSpace(genesisPath)
 		genesis, spec, loadErr := genesisFromSource(trimmedPath, allowAutogenesis, db)
 		if loadErr != nil {
@@ -744,6 +750,13 @@ func rebuildGenesisState(db storage.Database, genesisPath string) error {
 	return nil
 }
 
+// isKeyNotFound says whether a store's Get failed because the key is not there. The two stores report it with their own
+// errors ("leveldb: not found" and "not found"), neither exported in a form both can be tested against, so the text is what
+// is compared; any other failure is a fault and is never taken for an empty store.
+func isKeyNotFound(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "not found")
+}
+
 func persistGenesisBlock(db storage.Database, genesis *types.Block) ([]byte, error) {
 	if genesis == nil {
 		return nil, fmt.Errorf("genesis block is nil")
@@ -762,26 +775,29 @@ func persistGenesisBlock(db storage.Database, genesis *types.Block) ([]byte, err
 		return nil, fmt.Errorf("hash genesis: %w", err)
 	}
 
-	if err := db.Put(genesisHash, genesisBytes); err != nil {
-		return nil, fmt.Errorf("store genesis block: %w", err)
+	// One batch: the genesis block, its key, the tip, the height and the indexes are written together or not at all, so a fault
+	// part-way cannot leave a tip without a height (ledger PL-BC-R6-08, the eighth outside review, item 20).
+	batch := db.NewBatch()
+	puts := []struct {
+		what  string
+		key   []byte
+		value []byte
+	}{
+		{"genesis block", genesisHash, genesisBytes},
+		{"genesis hash", genesisKey, genesisHash},
+		{"tip", tipKey, genesisHash},
+		{"height", heightKeyName, encodeUint64(0)},
+		{"height index", heightKey(0), genesisHash},
+		{"hash index", hashKey(genesisHash), encodeUint64(0)},
+		{"genesis timestamp", lastTimestampKey, encodeInt64(genesis.Header.Timestamp)},
 	}
-	if err := db.Put(genesisKey, genesisHash); err != nil {
-		return nil, fmt.Errorf("store genesis hash: %w", err)
+	for _, p := range puts {
+		if err := batch.Put(p.key, p.value); err != nil {
+			return nil, fmt.Errorf("store %s: %w", p.what, err)
+		}
 	}
-	if err := db.Put(tipKey, genesisHash); err != nil {
-		return nil, fmt.Errorf("store tip: %w", err)
-	}
-	if err := db.Put(heightKeyName, encodeUint64(0)); err != nil {
-		return nil, fmt.Errorf("store height: %w", err)
-	}
-	if err := db.Put(heightKey(0), genesisHash); err != nil {
-		return nil, fmt.Errorf("store height index: %w", err)
-	}
-	if err := db.Put(hashKey(genesisHash), encodeUint64(0)); err != nil {
-		return nil, fmt.Errorf("store hash index: %w", err)
-	}
-	if err := db.Put(lastTimestampKey, encodeInt64(genesis.Header.Timestamp)); err != nil {
-		return nil, fmt.Errorf("store genesis timestamp: %w", err)
+	if err := batch.Write(); err != nil {
+		return nil, fmt.Errorf("store the genesis block: %w", err)
 	}
 
 	return genesisHash, nil

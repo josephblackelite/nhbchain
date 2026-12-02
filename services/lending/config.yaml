@@ -5,6 +5,9 @@
 # placeholder API token. Do not expose it. For anything reachable from another
 # host, set tls.cert and tls.key (and tls.client_ca for mutual TLS), remove
 # allow_insecure, and replace the token with a secret that only your callers hold.
+# allow_insecure also switches off the check of the node's TLS certificate, so it
+# is accepted only while node_rpc_url (default https://127.0.0.1:8081) is a
+# loopback address.
 listen: "127.0.0.1:50053"
 tls:
   allow_insecure: true

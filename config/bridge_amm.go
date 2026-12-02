@@ -77,6 +77,12 @@ type BridgeRotationConfig struct {
 	LockSenders       []string                  `toml:"LockSenders"`
 	AnyLockSender     bool                      `toml:"AnyLockSender"`
 	Destinations      []BridgeDestinationConfig `toml:"Destinations"`
+	// MaxLockZNHBWei is the cap on one lock from FromHeight on, in ZNHB wei (decimal string). Optional: empty leaves the cap
+	// as it is at that height (the base MaxLockZNHBWei, or the last rotation that named one); a value replaces it from
+	// FromHeight on, and may be lower or higher. It exists so that the cap can be LOWERED at a future height: lowering the
+	// base value of a rule that has already taken effect would make the node refuse a lock that an earlier block carries
+	// (the eighth outside review, item 37). Above zero when given.
+	MaxLockZNHBWei string `toml:"MaxLockZNHBWei"`
 }
 
 // AmmConfig holds the settings of the native ZNHB/NHB constant-product pool (ledger PL-BC-B). Every value is
