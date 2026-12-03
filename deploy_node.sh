@@ -16,12 +16,30 @@ if [ -z "${NHB_VALIDATOR_PASS:-}" ]; then
   exit 1
 fi
 
+# Run only a release commit the operator has verified (PL-EXT-126): NHB_RELEASE_COMMIT is the
+# full 40-digit id of that commit, as published with the release notes. The script used to pull
+# whatever main held at that moment and run it as a validator.
+if ! printf '%s' "${NHB_RELEASE_COMMIT:-}" | grep -Eq '^[0-9a-f]{40}$'; then
+  echo "Error: NHB_RELEASE_COMMIT must be set to the full 40-digit id of the release commit you verified."
+  exit 1
+fi
+
 export PATH=/usr/local/go/bin:$PATH
 cd /home/ubuntu/nhbchain
 
-# Ensure we're up to date
+# Check out exactly that commit and nothing else.
 git reset --hard
-git pull origin main
+git fetch origin
+git checkout --detach "$NHB_RELEASE_COMMIT"
+if [ "$(git rev-parse HEAD)" != "$NHB_RELEASE_COMMIT" ]; then
+  echo "Error: the checkout is not the commit named in NHB_RELEASE_COMMIT."
+  exit 1
+fi
+# Optionally refuse a commit whose signature does not verify against the operator's keyring.
+if [ "${NHB_REQUIRE_SIGNED_COMMIT:-}" = "yes" ] && ! git verify-commit "$NHB_RELEASE_COMMIT"; then
+  echo "Error: the signature of commit $NHB_RELEASE_COMMIT did not verify."
+  exit 1
+fi
 
 # Build Both Binaries (Core and CLI)
 chmod +x scripts/build.sh
@@ -91,10 +109,38 @@ func main() {
 	if err := crypto.SaveToKeystore("validator.keystore", privKey, pass); err != nil {
 		panic(err)
 	}
-	fmt.Println("Successfully converted wallet.key to encrypted validator.keystore")
+	// Read the keystore back with the passphrase and compare the address, so the plaintext key
+	// is never removed on the strength of a file that cannot be opened.
+	reloaded, err := crypto.LoadFromKeystore("validator.keystore", pass)
+	if err != nil { panic(err) }
+	if reloaded.PubKey().Address().String() != privKey.PubKey().Address().String() {
+		panic("the keystore read back holds a different key")
+	}
+	fmt.Println("Successfully converted wallet.key to encrypted validator.keystore and read it back")
 }
 EOF
-go run convert_key.go
+if ! go run convert_key.go; then
+    echo "Error: the keystore could not be written and read back; wallet.key is left in place."
+    exit 1
+fi
+
+# The plaintext key and the converter are not needed any more: remove them (shredded where
+# shred exists) so no plaintext copy of the validator key stays on this disk (PL-EXT-126). The
+# key now lives in validator.keystore, encrypted with NHB_VALIDATOR_PASS; to sign with it, for
+# example to register the validator, set NHB_KEYSTORE_PASSPHRASE to that passphrase and give
+# nhb-cli the keystore path instead of a key file.
+for f in wallet.key convert_key.go; do
+    if [ -e "$f" ]; then
+        shred -u "$f" 2>/dev/null || rm -f "$f"
+    fi
+done
+# Copies of keys of earlier runs (wallet.key.bak-<time>, made by generate-key --force) are NOT
+# deleted here: an earlier key may still stake on the network. They are plaintext, so say so.
+for f in wallet.key.bak-*; do
+    if [ -e "$f" ]; then
+        echo "WARNING: $f is a plaintext validator key from an earlier run. If its validator is retired, shred it; if not, move it to encrypted storage."
+    fi
+done
 
 # Expose RPC and P2P for web front ends and External Nodes
 sed -i 's/RPCAllowInsecure = false/RPCAllowInsecure = true/g' config.toml
