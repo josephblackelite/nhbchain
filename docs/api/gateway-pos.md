@@ -88,6 +88,18 @@ Result fields: `id`, `payer`, `merchant` (bech32), `amount`, `capturedAmount`,
 in-memory finality cache and is omitted after a restart or when this validator
 never saw the intent; do not rely on it for reconciliation.
 
+**Do not trust the reference alone.** The `intentRef` is chosen by whoever sends the
+Authorize transaction, and the lookup by reference returns the newest authorization
+written with that reference: a later Authorize from any payer to any merchant that
+reuses the same reference moves the lookup to its record (both records stay valid by
+`id`). A merchant that resolves a payment by `intentRef` must compare the returned
+record's `merchant`, `payer`, `amount` and `status` with what it expects before it
+treats the payment as made, and must generate references that are random and unique
+per payment (32 random bytes, as the NHB portal's gateway does), never a value an
+outsider can guess or reuse. A chain rule that lets only the first authorization
+written with a reference own it is not built yet (ledger item PL-EXT-69), so the
+comparison above is the protection today.
+
 ## Live updates
 
 Use the finality stream ([pos-realtime.md](pos-realtime.md)) for live status and

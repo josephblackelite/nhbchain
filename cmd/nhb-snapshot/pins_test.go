@@ -176,12 +176,6 @@ func TestConfigWithADriftedValueIsRefused(t *testing.T) {
 			},
 			"EvidenceIntakeGuardActivationHeight",
 		},
-		"stake reward rate read from the chain switched on": {
-			func(s string) string {
-				return strings.Replace(s, "StakeAPRFromStateActivationHeight = 0", "StakeAPRFromStateActivationHeight = 1800000", 1)
-			},
-			"StakeAPRFromStateActivationHeight",
-		},
 		"validator admission guard switched on": {
 			func(s string) string {
 				return strings.Replace(s, "ValidatorAdmissionGuardActivationHeight = 0", "ValidatorAdmissionGuardActivationHeight = 1800000", 1)
@@ -200,27 +194,99 @@ func TestConfigWithADriftedValueIsRefused(t *testing.T) {
 			},
 			"PotsoTreasuryShortfallActivationHeight",
 		},
-		"lending accounting fixes switched on": {
+		"stake reward rate read from the chain switched off": {
 			func(s string) string {
-				return strings.Replace(s, "LendingAccountingFixesActivationHeight = 0", "LendingAccountingFixesActivationHeight = 1800000", 1)
+				return strings.Replace(s, "StakeAPRFromStateActivationHeight = 3359500", "StakeAPRFromStateActivationHeight = 0", 1)
+			},
+			"StakeAPRFromStateActivationHeight",
+		},
+		"stake reward rate read from the chain at another height": {
+			func(s string) string {
+				return strings.Replace(s, "StakeAPRFromStateActivationHeight = 3359500", "StakeAPRFromStateActivationHeight = 3359501", 1)
+			},
+			"StakeAPRFromStateActivationHeight",
+		},
+		"delegator weight without pending holds switched off": {
+			func(s string) string {
+				return strings.Replace(s, "DelegatorHoldWeightActivationHeight = 3359500", "DelegatorHoldWeightActivationHeight = 0", 1)
+			},
+			"DelegatorHoldWeightActivationHeight",
+		},
+		"delegator weight without pending holds at another height": {
+			func(s string) string {
+				return strings.Replace(s, "DelegatorHoldWeightActivationHeight = 3359500", "DelegatorHoldWeightActivationHeight = 3359501", 1)
+			},
+			"DelegatorHoldWeightActivationHeight",
+		},
+		"heartbeat timestamp bound switched off": {
+			func(s string) string {
+				return strings.Replace(s, "HeartbeatTimestampBoundActivationHeight = 3359500", "HeartbeatTimestampBoundActivationHeight = 0", 1)
+			},
+			"HeartbeatTimestampBoundActivationHeight",
+		},
+		"heartbeat timestamp bound at another height": {
+			func(s string) string {
+				return strings.Replace(s, "HeartbeatTimestampBoundActivationHeight = 3359500", "HeartbeatTimestampBoundActivationHeight = 3359501", 1)
+			},
+			"HeartbeatTimestampBoundActivationHeight",
+		},
+		"slash sparing pending point-of-sale holds switched off": {
+			func(s string) string {
+				return strings.Replace(s, "SlashSparesPOSHoldsActivationHeight = 3359500", "SlashSparesPOSHoldsActivationHeight = 0", 1)
+			},
+			"SlashSparesPOSHoldsActivationHeight",
+		},
+		"slash sparing pending point-of-sale holds at another height": {
+			func(s string) string {
+				return strings.Replace(s, "SlashSparesPOSHoldsActivationHeight = 3359500", "SlashSparesPOSHoldsActivationHeight = 3359501", 1)
+			},
+			"SlashSparesPOSHoldsActivationHeight",
+		},
+		"lending accounting fixes switched off": {
+			func(s string) string {
+				return strings.Replace(s, "LendingAccountingFixesActivationHeight = 3359500", "LendingAccountingFixesActivationHeight = 0", 1)
 			},
 			"LendingAccountingFixesActivationHeight",
 		},
-		"lending pool limits switched on": {
+		"lending accounting fixes at another height": {
 			func(s string) string {
-				return strings.Replace(s, "LendingPoolLimitsActivationHeight = 0", "LendingPoolLimitsActivationHeight = 1800000", 1)
+				return strings.Replace(s, "LendingAccountingFixesActivationHeight = 3359500", "LendingAccountingFixesActivationHeight = 3359501", 1)
+			},
+			"LendingAccountingFixesActivationHeight",
+		},
+		"lending pool limits switched off": {
+			func(s string) string {
+				return strings.Replace(s, "LendingPoolLimitsActivationHeight = 3359500", "LendingPoolLimitsActivationHeight = 0", 1)
 			},
 			"LendingPoolLimitsActivationHeight",
 		},
-		"lending pool count limit set": {
+		"lending pool limits at another height": {
 			func(s string) string {
-				return strings.Replace(s, "LendingMaxPools = 0", "LendingMaxPools = 1800000", 1)
+				return strings.Replace(s, "LendingPoolLimitsActivationHeight = 3359500", "LendingPoolLimitsActivationHeight = 3359501", 1)
+			},
+			"LendingPoolLimitsActivationHeight",
+		},
+		"lending pool count limit set to 0": {
+			func(s string) string {
+				return strings.Replace(s, "LendingMaxPools = 64", "LendingMaxPools = 0", 1)
 			},
 			"LendingMaxPools",
 		},
-		"lending pool id length limit set": {
+		"lending pool count limit changed": {
 			func(s string) string {
-				return strings.Replace(s, "LendingPoolIDMaxLength = 0", "LendingPoolIDMaxLength = 1800000", 1)
+				return strings.Replace(s, "LendingMaxPools = 64", "LendingMaxPools = 63", 1)
+			},
+			"LendingMaxPools",
+		},
+		"lending pool id length limit set to 0": {
+			func(s string) string {
+				return strings.Replace(s, "LendingPoolIDMaxLength = 64", "LendingPoolIDMaxLength = 0", 1)
+			},
+			"LendingPoolIDMaxLength",
+		},
+		"lending pool id length limit changed": {
+			func(s string) string {
+				return strings.Replace(s, "LendingPoolIDMaxLength = 64", "LendingPoolIDMaxLength = 63", 1)
 			},
 			"LendingPoolIDMaxLength",
 		},
