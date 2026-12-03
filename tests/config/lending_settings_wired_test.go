@@ -44,9 +44,13 @@ func TestLendingChainRulesAreHandedToTheNodeByBothEntryPoints(t *testing.T) {
 // The shipped config names each lending chain rule with the value the live validators run: off (0) for every rule that is not yet switched on, and the live values for
 // the reference-price guards, which were switched on by release R17 (2026-12-03: from block 3,338,000, at most 300 seconds ahead of the block and 3,600 seconds behind it).
 var lendingChainRuleLiveValues = map[string]string{
-	"LendingRefPriceGuardsActivationHeight": "3338000",
-	"LendingRefPriceMaxAheadSeconds":        "300",
-	"LendingRefPriceMaxAgeSeconds":          "3600",
+	"LendingAccountingFixesActivationHeight": "3359500",
+	"LendingPoolLimitsActivationHeight":      "3359500",
+	"LendingMaxPools":                        "64",
+	"LendingPoolIDMaxLength":                 "64",
+	"LendingRefPriceGuardsActivationHeight":  "3338000",
+	"LendingRefPriceMaxAheadSeconds":         "300",
+	"LendingRefPriceMaxAgeSeconds":           "3600",
 }
 
 func TestLendingChainRulesAreInTheShippedConfigWithTheLiveValues(t *testing.T) {

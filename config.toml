@@ -202,7 +202,7 @@ EvidenceIntakeGuardActivationHeight = 2726000
 # config/config.go's StakeAPRFromStateActivationHeight doc comment). 0 = off, which is
 # what both live validators run with. Set it identically on every validator, to a height
 # above the chain tip, restarting all of them together.
-StakeAPRFromStateActivationHeight = 0
+StakeAPRFromStateActivationHeight = 3359500
 # First block height from which a validator that is new to the set is admitted only
 # while the established validators keep more than two thirds of the power between them
 # and the newcomers (see config/config.go's ValidatorAdmissionGuardActivationHeight doc
@@ -226,7 +226,7 @@ PotsoTreasuryShortfallActivationHeight = 0
 # whole locked balance is the weight, which is what both live validators run with. Set
 # it identically on every validator, to a height above the chain tip, restarting all of
 # them together.
-DelegatorHoldWeightActivationHeight = 0
+DelegatorHoldWeightActivationHeight = 3359500
 # First block height from which the five POTSO abuse-guard values of this file are applied
 # (see the PotsoAbuseGuardsActivationHeight doc comment in config/config.go): [potso.weights]
 # MinStakeToWinWei and MinEngagementToWin, [potso.abuse] MinStakeToEarnWei,
@@ -240,7 +240,7 @@ PotsoAbuseGuardsActivationHeight = 0
 # HeartbeatTimestampBoundActivationHeight doc comment in config/config.go). Before it any
 # timestamp is accepted, as on both live validators. 0 = never. Set it identically on every
 # validator, to a height above the chain tip, restarting all of them together.
-HeartbeatTimestampBoundActivationHeight = 0
+HeartbeatTimestampBoundActivationHeight = 3359500
 # First block height from which the next cycle of a fixed-term loan's auto-debit or of a
 # fixed-term deposit's payout is scheduled onto the current day when its own due day has
 # already been closed by the settlement (see the LendingClosedDayClampActivationHeight doc
@@ -254,7 +254,7 @@ LendingClosedDayClampActivationHeight = 0
 # the whole locked balance, holds included, as on both live validators. 0 = never. Set it
 # identically on every validator, to a height above the chain tip, restarting all of them
 # together.
-SlashSparesPOSHoldsActivationHeight = 0
+SlashSparesPOSHoldsActivationHeight = 3359500
 # First block height from which a governance vote carries the voter's STAKE share of the last
 # POTSO weight snapshot and no longer its whole weight, which is 70 percent stake share and
 # 30 percent engagement share (see the GovernanceStakeVotingActivationHeight doc comment in
@@ -278,20 +278,20 @@ EscrowEnvelopeChainBindingActivationHeight = 3338000
 # 0 keeps every earlier behaviour, which is what both live validators run with. It
 # changes the state a lending transaction leaves behind: set it identically on every
 # validator, to a height above the chain tip, restarting all of them together.
-LendingAccountingFixesActivationHeight = 0
+LendingAccountingFixesActivationHeight = 3359500
 # First block height from which creating a lending pool is bounded (see
 # config/config.go's LendingPoolLimitsActivationHeight doc comment). 0 keeps every
 # earlier behaviour, which is what both live validators run with. The two sizes
 # below are owner decisions and take effect only from the height. Set all three
 # identically on every validator, to a height above the chain tip, restarting all of
 # them together.
-LendingPoolLimitsActivationHeight = 0
+LendingPoolLimitsActivationHeight = 3359500
 # Most lending pools that may exist from LendingPoolLimitsActivationHeight; 0 = no limit
 # (an owner decision; see config/config.go's LendingMaxPools doc comment).
-LendingMaxPools = 0
+LendingMaxPools = 64
 # Longest lending pool id that may be created from LendingPoolLimitsActivationHeight;
 # 0 = no limit (an owner decision; see config/config.go's LendingPoolIDMaxLength doc comment).
-LendingPoolIDMaxLength = 0
+LendingPoolIDMaxLength = 64
 # First block height from which a lending reference-price bundle is checked against the
 # block that carries it (see config/config.go's LendingRefPriceGuardsActivationHeight doc
 # comment). 0 keeps every earlier behaviour, which is what both live validators run with.

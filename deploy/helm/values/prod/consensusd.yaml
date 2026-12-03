@@ -64,6 +64,14 @@ config:
     LendingRefPriceGuardsActivationHeight = 3338000
     LendingRefPriceMaxAheadSeconds = 300
     LendingRefPriceMaxAgeSeconds = 3600
+    StakeAPRFromStateActivationHeight = 3359500
+    DelegatorHoldWeightActivationHeight = 3359500
+    HeartbeatTimestampBoundActivationHeight = 3359500
+    SlashSparesPOSHoldsActivationHeight = 3359500
+    LendingAccountingFixesActivationHeight = 3359500
+    LendingPoolLimitsActivationHeight = 3359500
+    LendingMaxPools = 64
+    LendingPoolIDMaxLength = 64
     [mempool]
     MaxTransactions = 20000
     [p2p]
