@@ -1,6 +1,6 @@
 # Bug Bounty: Closed Reports
 
-*Last updated: 2026-11-28.*
+*Last updated: 2026-12-03.*
 
 This page lists the reports we have received through the [bug bounty program](bug-bounty.md) that are **closed**: the finding was real or was already fixed, and the code that runs on the validators today is not exposed to it. It is the record that the network is being looked after, one report at a time.
 
@@ -35,6 +35,9 @@ This page lists the reports we have received through the [bug bounty program](bu
 | 19 | 2026-11-22 | moch.t | The per-chain limit of the transaction endpoint never bound | Low | The limit is keyed by the chain alone | 2026-11-25 |
 | 20 | 2026-11-26 | mrfzs | A second public method copied the whole event log on every call | Medium | The method filters first and copies only the matches | 2026-11-28 |
 | 21 | 2026-11-27 | apienz | A public leaderboard method dropped the connection on a large page size | Low | The page end is compared without adding the two numbers | 2026-11-28 |
+| 22 | 2026-11-29 | masta | An exact copy of a transaction a validator already held, passed on by a peer, was treated as a protocol violation and ended the link | Low | The copy is dropped quietly; every other invalid transaction is still refused | 2026-11-30 |
+| 23 | 2026-11-26 | Jo Arsy | One remote host with many addresses could fill a node's inbound peer slots, and the addresses it left behind were dialled again after a restart | Low | Outbound connections are capped per address group and per network, addresses learned only from an inbound claim are tried last, the peers a node reached last are tried first after a restart, and a node that names no trusted peer says so at start | 2026-12-02 |
+| 24 | 2026-11-29 | ahteentest | An invalid consensus message from a peer was scored as a valid one | Low | A message that no honest validator can send (no signature, a malformed signature, a proposer that is not the author of the block) is counted as invalid and penalised | 2026-12-02 |
 
 
 ## From the first weeks
