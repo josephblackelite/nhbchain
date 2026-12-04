@@ -8,6 +8,7 @@ package bft
 import (
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
 	ethcrypto "github.com/ethereum/go-ethereum/crypto"
@@ -24,12 +25,12 @@ func TestStructuralRefusalsOfProposalsAndVotesAreMarkedInvalidMessages(t *testin
 	// A proposal and a vote that are missing their body or their signature.
 	signedBad := &Signature{Scheme: SignatureSchemeSecp256k1, Signature: make([]byte, 65)}
 	proposalCases := map[string]*SignedProposal{
-		"nil proposal":              nil,
-		"empty proposal":            {},
-		"no body":                   {Proposer: tv.addrs[1], Signature: signedBad},
-		"no signature":              {Proposal: &Proposal{Block: block, ValidRound: -1}, Proposer: tv.addrs[1]},
-		"no block":                  {Proposal: &Proposal{ValidRound: -1}, Proposer: tv.addrs[1], Signature: signedBad},
-		"no block header":           {Proposal: &Proposal{Block: &types.Block{}, ValidRound: -1}, Proposer: tv.addrs[1], Signature: signedBad},
+		"nil proposal":               nil,
+		"empty proposal":             {},
+		"no body":                    {Proposer: tv.addrs[1], Signature: signedBad},
+		"no signature":               {Proposal: &Proposal{Block: block, ValidRound: -1}, Proposer: tv.addrs[1]},
+		"no block":                   {Proposal: &Proposal{ValidRound: -1}, Proposer: tv.addrs[1], Signature: signedBad},
+		"no block header":            {Proposal: &Proposal{Block: &types.Block{}, ValidRound: -1}, Proposer: tv.addrs[1], Signature: signedBad},
 		"proposer is not the author": newSignedProposal(t, tv.keys[1], tv.addrs[1], goodBlock(0, tv.addrs[2], 0x02), 0),
 	}
 	for name, sp := range proposalCases {
@@ -132,20 +133,83 @@ func TestRefusalsAnHonestPeerCanCauseAreNotMarkedInvalidMessages(t *testing.T) {
 		t.Errorf("proposal whose signature names another address: %v, want an ordinary refusal", err)
 	}
 
-	// A round beyond the hard cap is refused as before and is not marked either: the cap is a limit of this node.
-	far := signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("x"), maxRound+1, 1)
-	if err := engine.HandleVote(far); err == nil || isInvalidMessage(err) {
-		t.Errorf("vote beyond the round cap: %v, want an ordinary refusal", err)
+	// A round beyond the hard cap used to be listed here as an ordinary refusal ("the cap is a limit of this node"). It is marked
+	// since PL-EXT-159: round_sync.go says a message above the cap is evidence of nothing but a faulty validator, and no engine is
+	// ever in such a round (the cap leaves more than a hundred years of rounds). See
+	// TestTheFirstChecksOfHandleVoteAndHandleProposalAreMarkedInvalidMessages. A round inside the window that is only ahead of this
+	// node's own stays ordinary, and so does a round exactly at the cap:
+	ahead := signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("x"), maxFutureRounds+3, 1)
+	if err := engine.HandleVote(ahead); isInvalidMessage(err) {
+		t.Errorf("vote for a round ahead of this node's own: %v, want it never marked", err)
 	}
-
-	farProposal := newSignedProposal(t, tv.keys[1], tv.addrs[1], goodBlock(maxRound+1, tv.addrs[1], 0x05), maxRound+1)
-	if err := engine.HandleProposal(farProposal); err == nil || isInvalidMessage(err) {
-		t.Errorf("proposal beyond the round cap: %v, want an ordinary refusal", err)
+	atCap := signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("x"), maxRound, 1)
+	if err := engine.HandleVote(atCap); isInvalidMessage(err) {
+		t.Errorf("vote for the highest round an engine can be in: %v, want it never marked", err)
 	}
 
 	// A valid message from a known validator is taken, as before.
 	if err := engine.HandleVote(signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("block"), 0, 1)); err != nil {
 		t.Errorf("a valid vote: %v", err)
+	}
+}
+
+// The four checks at the head of HandleVote and the round check at the head of HandleProposal refuse what no honest validator
+// sends (ledger PL-EXT-159, from a bug-bounty report). They were added after the mark of PL-EXT-142 and returned plain
+// errors, so the peer layer scored such a vote as a valid message. Each refusal is marked now, and keeps its text.
+func TestTheFirstChecksOfHandleVoteAndHandleProposalAreMarkedInvalidMessages(t *testing.T) {
+	engine, tv := ingressEngine(t)
+
+	odd := signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("block"), 0, 1)
+	odd.Signature.Scheme = SignatureSchemeEd25519
+	voteCases := []struct {
+		name string
+		vote *SignedVote
+		text string
+	}{
+		{"round above the hard cap", signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("x"), maxRound+1, 1), "is outside 0.."},
+		{"round below zero", signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("x"), -1, 1), "is outside 0.."},
+		{"block hash longer than a header hash", signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, make([]byte, maxVoteHashLen+1), 0, 1), "at most"},
+		{"type zero", signVoteAs(t, tv.keys[1], tv.addrs[1], VoteType(0), []byte("x"), 0, 1), "neither a prevote nor a precommit"},
+		{"type above precommit", signVoteAs(t, tv.keys[1], tv.addrs[1], VoteType(0x07), []byte("x"), 0, 1), "neither a prevote nor a precommit"},
+		{"signature scheme other than secp256k1", odd, "is not accepted"},
+	}
+	for _, tc := range voteCases {
+		err := engine.HandleVote(tc.vote)
+		if !isInvalidMessage(err) {
+			t.Errorf("vote (%s): %v, want an invalid-message refusal (the peer layer must not score it as a valid message)", tc.name, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.text) {
+			t.Errorf("vote (%s): the text of the refusal changed: %q does not contain %q", tc.name, err.Error(), tc.text)
+		}
+	}
+
+	proposalCases := map[string]*SignedProposal{
+		"round above the hard cap": newSignedProposal(t, tv.keys[1], tv.addrs[1], goodBlock(0, tv.addrs[1], 0x05), maxRound+1),
+		"round below zero":         newSignedProposal(t, tv.keys[1], tv.addrs[1], goodBlock(0, tv.addrs[1], 0x06), -1),
+	}
+	for name, sp := range proposalCases {
+		err := engine.HandleProposal(sp)
+		if !isInvalidMessage(err) {
+			t.Errorf("proposal (%s): %v, want an invalid-message refusal", name, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "is outside 0..") {
+			t.Errorf("proposal (%s): the text of the refusal changed: %q", name, err.Error())
+		}
+	}
+
+	// The checks stop exactly at the edge of what an honest validator sends: the highest round, a precommit, and the longest hash
+	// (the size of a header's hash) are not marked, and a vote an honest validator sent is taken.
+	for name, sv := range map[string]*SignedVote{
+		"the highest round an engine can be in": signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, []byte("x"), maxRound, 1),
+		"a precommit":                           signVoteAs(t, tv.keys[1], tv.addrs[1], Precommit, []byte("x"), 0, 1),
+		"a hash of the longest allowed size":    signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, make([]byte, maxVoteHashLen), 0, 1),
+		"a vote for nil (no hash)":              signVoteAs(t, tv.keys[1], tv.addrs[1], Prevote, nil, 0, 1),
+	} {
+		if err := engine.HandleVote(sv); isInvalidMessage(err) {
+			t.Errorf("vote (%s): %v, an honest vote must never be marked", name, err)
+		}
 	}
 }
 

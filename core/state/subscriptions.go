@@ -61,6 +61,31 @@ func (m *Manager) SubscriptionsAppendDue(day uint64, id subscriptions.Subscripti
 	return m.KVPut(subscriptionsDueListKey(day), raw)
 }
 
+// SubscriptionsAppendDueMany schedules several subscriptions for a charge attempt on
+// the same UTC day with one read and one write of the day's list. The list it leaves
+// is exactly the one the same calls of SubscriptionsAppendDue, made one after the
+// other, would leave: every entry already there, then the new ones in the order
+// given, with no de-duplication. A settlement pass that re-schedules a thousand
+// charges onto one day reads and rewrites that day's list once, not a thousand times
+// (ledger PL-R5T-28: the pass was quadratic in the number of entries due).
+func (m *Manager) SubscriptionsAppendDueMany(day uint64, ids []subscriptions.SubscriptionID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	existing, err := m.SubscriptionsDueOnDay(day)
+	if err != nil {
+		return err
+	}
+	raw := make([]uint64, 0, len(existing)+len(ids))
+	for _, e := range existing {
+		raw = append(raw, uint64(e))
+	}
+	for _, id := range ids {
+		raw = append(raw, uint64(id))
+	}
+	return m.KVPut(subscriptionsDueListKey(day), raw)
+}
+
 // SubscriptionsClearDue removes a fully-processed day's due-list bucket.
 func (m *Manager) SubscriptionsClearDue(day uint64) error {
 	return m.KVDelete(subscriptionsDueListKey(day))

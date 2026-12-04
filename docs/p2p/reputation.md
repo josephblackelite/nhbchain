@@ -24,7 +24,6 @@ minutes.
 | Per-peer or per-IP rate limit hit | -10 | `handleRateLimit` |
 | A write error or write timeout | -5 | `writeLoop` |
 | Disconnect with the ban flag | `-BanScore` | `applyBan` |
-| Handshake violation: a chain or genesis mismatch in a handshake that the node it names actually signed | direct ban for `PeerBanDuration`; never for a configured persistent peer | `markHandshakeViolation` |
 | Operator ban (`net_ban` / `BanPeer`) | `-BanScore` plus a direct ban | `BanPeer` |
 
 `invalidBlockPenaltyDelta` (-20), `uptimeRewardDelta` (+2 per day) and the helpers

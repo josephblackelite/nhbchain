@@ -11,6 +11,7 @@ import (
 
 	"nhbchain/core"
 	"nhbchain/core/genesis"
+	"nhbchain/core/types"
 	"nhbchain/crypto"
 	"nhbchain/native/escrow"
 )
@@ -178,7 +179,7 @@ func parsePositiveBigInt(value string) (*big.Int, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("amount required")
 	}
-	amount, ok := new(big.Int).SetString(trimmed, 10)
+	amount, ok := types.ParseDecimal(trimmed)
 	if !ok {
 		return nil, fmt.Errorf("invalid amount")
 	}

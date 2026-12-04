@@ -577,7 +577,12 @@ func (m *connManager) dialAddress(entry PeerstoreEntry) {
 		return
 	}
 	defer m.releaseDial(addr)
-	if err := m.server.Connect(addr); err != nil {
+	// The entry carries the node ID the peer store learned for the address (a seed or peer named in the config, a peer this
+	// node reached before, an inbound peer's claimed address): whoever answers must prove it, as at a seed's dial in runSeedLoop
+	// (PL-R5T-60). A reassigned address, a hijacked route or a replayed DNS record no longer gives the answerer a slot
+	// (PL-EXT-161); a refused answer is counted as a failed dial below. An entry with no ID (a seed configured by address
+	// only) has nothing to pin and is dialed as before.
+	if err := m.server.ConnectExpecting(addr, entry.NodeID); err != nil {
 		m.noteDialFailure(addr, entry.Source == peerSourceConfigured || m.server.isPersistent(addr))
 		m.log().Warn("Connection manager dial failed",
 			logging.MaskField("peer_address", addr),

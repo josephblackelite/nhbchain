@@ -2,11 +2,11 @@ package rpc
 
 import (
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"strings"
 
 	"nhbchain/core"
+	"nhbchain/core/types"
 )
 
 // Read-only views of the ZNHB bridge escrow and the native ZNHB/NHB pool (ledger PL-BC-C, PL-BC-B). Anonymous, like
@@ -150,7 +150,7 @@ func (s *Server) handleAmmQuote(w http.ResponseWriter, _ *http.Request, req *RPC
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "direction must be znhb_to_nhb or nhb_to_znhb", nil)
 		return
 	}
-	in, ok := new(big.Int).SetString(strings.TrimSpace(amount), 10)
+	in, ok := types.ParseDecimal(strings.TrimSpace(amount))
 	if !ok || in.Sign() <= 0 {
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "amountInWei must be a positive decimal integer", nil)
 		return

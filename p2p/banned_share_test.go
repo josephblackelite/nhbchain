@@ -35,13 +35,13 @@ func countBannedReputationRecords(m *ReputationManager, now time.Time) int {
 }
 
 // Handshakes for another chain, each signed by a different new key that names
-// itself, are all refused and all banned. They must not push out the peerstore
-// entries and reputation scores of the peers that are not banned.
+// itself, are all refused and none is banned or recorded (ledger PL-EXT-84 item
+// d: such a hello can be replayed by anyone who has seen it). They must leave the
+// peerstore entries and reputation scores of the other peers exactly as they were.
 func TestManySignedWrongChainHandshakesLeaveTheTablesToTheOtherPeers(t *testing.T) {
 	const (
 		capacity = 128
 		known    = 100
-		quota    = capacity / 4
 	)
 	cfg := identityTestConfig(0xE1)
 	local := NewServer(noopHandler{}, mustKey(t), cfg)
@@ -77,11 +77,14 @@ func TestManySignedWrongChainHandshakesLeaveTheTablesToTheOtherPeers(t *testing.
 		key := mustKey(t)
 		nodeID := normalizeHex(deriveNodeIDFromPub(&key.PrivateKey.PublicKey))
 		packet := forgedHandshake(t, key, nodeID, 2, cfg.GenesisHash)
-		if !handshakeSignedByClaimedNode(packet) {
-			t.Fatalf("attempt %d: the packet should be signed by the node it names", i)
-		}
 		if err := local.verifyHandshake(packet); !errors.Is(err, errHandshakeChainMismatch) {
 			t.Fatalf("attempt %d: expected a chain mismatch, got %v", i, err)
+		}
+		if local.isBanned(nodeID) || store.IsBanned(nodeID, base) {
+			t.Fatalf("attempt %d: a handshake for another chain banned the node that signed it", i)
+		}
+		if _, ok := store.ByNodeID(nodeID); ok {
+			t.Fatalf("attempt %d: a refused handshake left an entry in the peerstore", i)
 		}
 	}
 
@@ -94,19 +97,19 @@ func TestManySignedWrongChainHandshakesLeaveTheTablesToTheOtherPeers(t *testing.
 	if _, ok := store.ByNodeID(connected); !ok {
 		t.Fatalf("the connected peer must keep its peerstore entry")
 	}
-	// Bans may displace some of the other entries, but only a bounded share of
-	// the table: a quarter, plus the entry that is being added.
+	// Nothing is recorded for the refused handshakes, so no earlier entry is
+	// displaced and nothing is banned.
 	kept := 0
 	for i := 0; i < known; i++ {
 		if _, ok := store.ByNodeID(peerstoreEntryAt(i, base).NodeID); ok {
 			kept++
 		}
 	}
-	if lost := known - kept; lost > quota+1 {
-		t.Fatalf("%d of %d earlier peerstore entries were displaced by bans, at most %d may be", lost, known, quota+1)
+	if kept != known {
+		t.Fatalf("%d of %d earlier peerstore entries were lost to refused handshakes", known-kept, known)
 	}
-	if banned := countBannedPeerstoreEntries(store, base); banned > quota+1 {
-		t.Fatalf("%d banned peerstore entries, at most %d may be kept", banned, quota+1)
+	if banned := countBannedPeerstoreEntries(store, base); banned != 0 {
+		t.Fatalf("%d banned peerstore entries after handshakes that are only refused", banned)
 	}
 
 	if got := local.reputation.Score(penalized, base); got != wantScore {

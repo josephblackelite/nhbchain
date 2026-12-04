@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"nhbchain/core/types"
 	"nhbchain/crypto"
 	"nhbchain/native/loyalty"
 )
@@ -826,7 +827,7 @@ func parseBigInt(input *string) (*big.Int, error) {
 	if input == nil || strings.TrimSpace(*input) == "" {
 		return big.NewInt(0), nil
 	}
-	value, ok := new(big.Int).SetString(strings.TrimSpace(*input), 10)
+	value, ok := types.ParseDecimal(strings.TrimSpace(*input))
 	if !ok {
 		return nil, fmt.Errorf("invalid integer")
 	}

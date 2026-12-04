@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,27 @@ type POSFinalityUpdate struct {
 	BlockHash []byte
 	Height    uint64
 	Timestamp int64
+
+	// TxType, Value and Recipient describe the transaction that carries the
+	// reference (ledger PL-EXT-143): the stream used to say only that a
+	// reference was seen, so a zero-value heartbeat that carried a merchant's
+	// reference read the same as the payment. They are zero/nil when the
+	// publisher did not know the transaction. A consumer that releases goods
+	// must still check them against the payment it expects.
+	TxType    types.TxType
+	Value     *big.Int
+	Recipient []byte
+}
+
+// posFinalityTxFields returns the type, the value and the recipient of tx for a
+// finality update. The value and the recipient are the transaction's own: the
+// update is cloned when it is published (clonePOSFinalityUpdate), so nothing
+// the stream retains or delivers shares them with the transaction.
+func posFinalityTxFields(tx *types.Transaction) (types.TxType, *big.Int, []byte) {
+	if tx == nil {
+		return 0, nil, nil
+	}
+	return tx.Type, tx.Value, tx.To
 }
 
 func clonePOSFinalityUpdate(update POSFinalityUpdate) POSFinalityUpdate {
@@ -45,6 +67,12 @@ func clonePOSFinalityUpdate(update POSFinalityUpdate) POSFinalityUpdate {
 	}
 	if len(update.BlockHash) > 0 {
 		cloned.BlockHash = append([]byte(nil), update.BlockHash...)
+	}
+	if update.Value != nil {
+		cloned.Value = new(big.Int).Set(update.Value)
+	}
+	if len(update.Recipient) > 0 {
+		cloned.Recipient = append([]byte(nil), update.Recipient...)
 	}
 	return cloned
 }
@@ -121,6 +149,7 @@ func (n *Node) publishPOSFinalityFinalized(block *types.Block) {
 		if err != nil {
 			continue
 		}
+		txType, value, recipient := posFinalityTxFields(tx)
 		n.publishPOSFinality(POSFinalityUpdate{
 			IntentRef: append([]byte(nil), tx.IntentRef...),
 			TxHash:    append([]byte(nil), hash...),
@@ -128,6 +157,9 @@ func (n *Node) publishPOSFinalityFinalized(block *types.Block) {
 			BlockHash: append([]byte(nil), blockHash...),
 			Height:    height,
 			Timestamp: timestamp,
+			TxType:    txType,
+			Value:     value,
+			Recipient: recipient,
 		})
 	}
 }

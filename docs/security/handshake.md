@@ -60,9 +60,8 @@ After the signature checks pass, the receiver records `(node ID, canonical nonce
 
 ## Violations and bans
 
-`markHandshakeViolation(nodeID, authenticated)` bans a node ID only when `authenticated` is true, that is, when the packet's signature really recovers to the node ID the packet names (`handshakeSignedByClaimedNode`). The node ID in a packet is a string the sender chose, so a packet that is not signed by that node is never held against it.
+No handshake failure bans a node ID or records a violation against it. The node ID in a packet is a string the sender chose, and even a packet that the named node really signed proves only that someone once saw it: a hello for another chain or genesis is signed over that other network's chain ID and genesis and a nonce the signer chose, none of it bound to this node, so anyone who has seen it can send it here and have that node banned.
 
-* **Banned (when the packet is signed by the claimed node):** chain ID mismatch and genesis hash mismatch. The ban is applied in the reputation tracker and the peer store for `[p2p].BanDurationSeconds` (when unset it takes the top-level `PeerBanSeconds`, which defaults to 3600 seconds in `config/config.go`; `p2p/handshake.go` falls back to 15 minutes, `defaultPeerBan`, only if it is handed a non-positive duration), and a violation is recorded in the peer store.
-* **Refused without a ban:** any signature failure (bad encoding, wrong length, recovery failure, node ID mismatch), and nonce replay. A replayed handshake is a copy that anyone who saw the original could send, so nothing is held against the node that signed it.
+* **Refused without a ban:** chain ID mismatch and genesis hash mismatch (checked before any signature is verified; the per-address limits on inbound handshakes still bound a node that keeps trying), any signature failure (bad encoding, wrong length, recovery failure, node ID mismatch), and nonce replay. A replayed handshake is a copy that anyone who saw the original could send, so nothing is held against the node that signed it.
 * **Also refused without a ban:** unsupported protocol version, missing fields, a `clientVersion` that is too long or not printable, non-canonical node ID or nonce.
-* **Never banned on handshake evidence:** a node ID that is a configured persistent peer (`isConfiguredPersistentPeer`), so that it can reconnect as soon as its fault is fixed.
+* **Never banned on handshake evidence:** any node ID, a configured persistent peer included, so that it can reconnect as soon as its fault is fixed.

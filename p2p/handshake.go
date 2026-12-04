@@ -395,8 +395,15 @@ func (s *Server) verifyHandshake(packet *handshakePacket) error {
 	if packet.Nonce != encodeHex(nonceBytes) {
 		return fmt.Errorf("handshake nonce must use canonical encoding")
 	}
+	// A hello for another chain or genesis is refused and nothing is held against
+	// the node ID it names. The signature in such a hello covers the other network's
+	// chain ID and genesis and a nonce the signer chose, none of it bound to this
+	// node or to a challenge of this node, so anyone who has seen the hello a node
+	// signed for its own network can send it here and have that node banned for the
+	// ban duration (ledger PL-EXT-84 item d). The cost of refusing it again is
+	// small: this check runs before any signature is verified, and the limits per
+	// address on handshakes still bound a node that keeps trying.
 	if packet.ChainID != s.cfg.ChainID {
-		s.markHandshakeViolation(packet.NodeID, handshakeSignedByClaimedNode(packet))
 		return fmt.Errorf("%w: chain ID mismatch: remote %d local %d", errHandshakeChainMismatch, packet.ChainID, s.cfg.ChainID)
 	}
 	remoteGenesis, err := decodeHex(packet.GenesisHash)
@@ -407,7 +414,7 @@ func (s *Server) verifyHandshake(packet *handshakePacket) error {
 		return fmt.Errorf("handshake missing genesis hash")
 	}
 	if !bytesEqual(remoteGenesis, s.genesis) {
-		s.markHandshakeViolation(packet.NodeID, handshakeSignedByClaimedNode(packet))
+		// No ban either, for the reason given at the chain ID check above.
 		return fmt.Errorf("%w: genesis hash mismatch: remote %x local %x", errHandshakeGenesisMismatch, remoteGenesis, s.genesis)
 	}
 	sigBytes, err := decodeHex(packet.Signature)
@@ -550,76 +557,6 @@ func sourceBoundAddrs(addrs []string, remote net.Addr) []string {
 		}
 	}
 	return bound
-}
-
-// handshakeSignedByClaimedNode reports whether the packet's signature really
-// comes from the node ID the packet claims. It has no side effects.
-func handshakeSignedByClaimedNode(packet *handshakePacket) bool {
-	if packet == nil {
-		return false
-	}
-	canonicalNonce, ok := canonicalizeNonce(packet.Nonce)
-	if !ok {
-		return false
-	}
-	nonceBytes, err := hex.DecodeString(canonicalNonce)
-	if err != nil {
-		return false
-	}
-	genesis, err := decodeHex(packet.GenesisHash)
-	if err != nil {
-		return false
-	}
-	sigBytes, err := decodeHex(packet.Signature)
-	if err != nil || len(sigBytes) != 65 {
-		return false
-	}
-	digest, err := handshakeDigest(packet.ChainID, genesis, nonceBytes, packet.NodeID)
-	if err != nil {
-		return false
-	}
-	recovered, err := ethcrypto.SigToPub(digest, sigBytes)
-	if err != nil {
-		return false
-	}
-	derived := normalizeHex(deriveNodeIDFromPub(recovered))
-	claimed := normalizeHex(packet.NodeID)
-	return derived != "" && claimed != "" && strings.EqualFold(derived, claimed)
-}
-
-// markHandshakeViolation bans a node that failed the handshake, when the node
-// itself signed the evidence (authenticated). The node ID in a packet is a
-// string the sender chose, so a packet that is not signed by that node is never
-// held against it: a ban would lock out whoever really holds the ID, in memory
-// as much as in the peerstore. A configured persistent peer is not banned on
-// handshake evidence either, so that it can reconnect as soon as its fault is
-// fixed.
-func (s *Server) markHandshakeViolation(nodeID string, authenticated bool) {
-	if s == nil || !authenticated {
-		return
-	}
-	normalized := normalizeHex(nodeID)
-	if normalized == "" || s.isConfiguredPersistentPeer(normalized) {
-		return
-	}
-	now := s.now()
-	duration := s.cfg.PeerBanDuration
-	if duration <= 0 {
-		duration = defaultPeerBan
-	}
-	until := now.Add(duration)
-
-	if s.reputation != nil {
-		s.reputation.SetBan(normalized, until, now)
-	}
-	if s.peerstore != nil {
-		if _, err := s.peerstore.RecordViolation(normalized, now); err != nil {
-			fmt.Printf("record handshake violation %s: %v\n", normalized, err)
-		}
-		if err := s.peerstore.SetBan(normalized, until); err != nil {
-			fmt.Printf("record handshake ban %s: %v\n", normalized, err)
-		}
-	}
 }
 
 func handshakeDigest(chainID uint64, genesis []byte, nonce []byte, nodeID string) ([]byte, error) {

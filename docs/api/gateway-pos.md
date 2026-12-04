@@ -89,18 +89,26 @@ in-memory finality cache and is omitted after a restart or when this validator
 never saw the intent; do not rely on it for reconciliation.
 
 **Do not trust the reference alone.** The `intentRef` is chosen by whoever sends the
-Authorize transaction, and the lookup by reference returns the newest authorization
-written with that reference: a later Authorize from any payer to any merchant that
-reuses the same reference moves the lookup to its record (both records stay valid by
-`id`). A merchant that resolves a payment by `intentRef` must compare the returned
-record's `merchant`, `payer`, `amount` and `status` with what it expects before it
-treats the payment as made, and must generate references that are random and unique
-per payment (32 random bytes, as the NHB portal's gateway does), never a value an
-outsider can guess or reuse. A chain rule that lets only the first authorization
-written with a reference own it is not built yet (ledger item PL-EXT-69), so the
-comparison above is the protection today.
+Authorize transaction. Before block 3,422,000 the lookup by reference returns the
+newest authorization written with that reference: a later Authorize from any payer to
+any merchant that reuses the same reference moves the lookup to its record (both
+records stay valid by `id`). From block 3,422,000 (`POSIntentRefOwnerActivationHeight`,
+ledger item PL-EXT-69) an Authorize that reuses a reference another payer or another
+merchant already wrote is refused, so the lookup can no longer be moved to the record of
+another payer or merchant; the same payer and merchant may reuse their own reference
+(a retry after a void or an expiry), and the lookup then returns their newer record.
+That also means whoever writes a reference first holds it, so a reference an outsider
+can guess can be taken before the merchant's own Authorize lands. A merchant
+that resolves a payment by `intentRef` must still compare the returned record's
+`merchant`, `payer`, `amount` and `status` with what it expects before it treats the
+payment as made (an authorization written before that block may already have been
+moved), and must generate references that are random and unique per payment (32 random
+bytes, as the NHB portal's gateway does), never a value an outsider can guess or reuse.
 
 ## Live updates
 
 Use the finality stream ([pos-realtime.md](pos-realtime.md)) for live status and
-fall back to `pos_getAuthorizationByIntentRef` for recovery.
+fall back to `pos_getAuthorizationByIntentRef` for recovery. The stream is a
+status signal, not proof of payment: any transaction can carry an `intentRef`,
+so before releasing goods check the update's `txType`, `recipient` and `value`
+(WebSocket frames) against the payment you expect, as pos-realtime.md says.

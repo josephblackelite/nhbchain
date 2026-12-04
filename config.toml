@@ -227,6 +227,50 @@ PotsoTreasuryShortfallActivationHeight = 0
 # it identically on every validator, to a height above the chain tip, restarting all of
 # them together.
 DelegatorHoldWeightActivationHeight = 3359500
+# First block height from which a validator's staker pool pays only the indexed delegators
+# whose own delegation points at that validator (see the
+# StakerPoolTargetFilterActivationHeight doc comment in config/config.go). 0 = off, every
+# indexed delegator is paid, which is what both live validators run with. Set it
+# identically on every validator, to a height above the chain tip, restarting all of them
+# together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+StakerPoolTargetFilterActivationHeight = 3422000
+# First block height from which a POS authorization that reuses an intent reference another
+# payer or merchant already wrote is refused (see the POSIntentRefOwnerActivationHeight doc
+# comment in config/config.go). 0 = off, the newest authorization takes the reference, which
+# is what both live validators run with. Set it identically on every validator, to a height
+# above the chain tip, restarting all of them together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+POSIntentRefOwnerActivationHeight = 3422000
+# First block height from which a transfer from an address to itself earns no loyalty
+# program reward (see the LoyaltyProgramSelfTransferActivationHeight doc comment in
+# config/config.go). 0 = off, which is what both live validators run with. Set it
+# identically on every validator, to a height above the chain tip, restarting all of them
+# together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+LoyaltyProgramSelfTransferActivationHeight = 3422000
+# First block height from which the sponsorship pre-check and the sponsor's daily cap meters
+# of a sponsored native transfer use the fee the transfer really debits from the sponsor when
+# it is more than the cost the sender declares (see the
+# PaymasterCapsOnRealFeeActivationHeight doc comment in config/config.go). 0 = off, which is
+# what both live validators run with. Set it identically on every validator, to a height
+# above the chain tip, restarting all of them together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+PaymasterCapsOnRealFeeActivationHeight = 3422000
+# First block height from which a swap "mark reconciled" transaction naming a provider
+# transaction id that contains a comma is refused (see the
+# SwapReconcileIDNoCommaActivationHeight doc comment in config/config.go). 0 = off, which is
+# what both live validators run with. Set it identically on every validator, to a height
+# above the chain tip, restarting all of them together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+SwapReconcileIDNoCommaActivationHeight = 3422000
+# First block height from which the table of registered usernames is written to the state only
+# when it has changed (see the UsernameIndexWriteOnChangeActivationHeight doc comment in
+# config/config.go). 0 = off, the table is written on every account write, which is what both
+# live validators run with. Set it identically on every validator, to a height above the chain
+# tip, restarting all of them together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+UsernameIndexWriteOnChangeActivationHeight = 3422000
 # First block height from which the five POTSO abuse-guard values of this file are applied
 # (see the PotsoAbuseGuardsActivationHeight doc comment in config/config.go): [potso.weights]
 # MinStakeToWinWei and MinEngagementToWin, [potso.abuse] MinStakeToEarnWei,
@@ -241,6 +285,14 @@ PotsoAbuseGuardsActivationHeight = 0
 # timestamp is accepted, as on both live validators. 0 = never. Set it identically on every
 # validator, to a height above the chain tip, restarting all of them together.
 HeartbeatTimestampBoundActivationHeight = 3359500
+# First block height from which a heartbeat transaction in a block must obey the two bounds
+# the mempool already holds: a payload timestamp not more than a day before the block's own
+# time, and a device id of at most 256 bytes (see the HeartbeatBlockBoundsActivationHeight doc
+# comment in config/config.go). Before it a block may carry either, as on both live
+# validators. 0 = never. Set it identically on every validator, to a height above the chain
+# tip, restarting all of them together.
+# Scheduled on both live validators since 2026-12-04 (R18-plus): this is the live value, not 0.
+HeartbeatBlockBoundsActivationHeight = 3422000
 # First block height from which the next cycle of a fixed-term loan's auto-debit or of a
 # fixed-term deposit's payout is scheduled onto the current day when its own due day has
 # already been closed by the settlement (see the LendingClosedDayClampActivationHeight doc

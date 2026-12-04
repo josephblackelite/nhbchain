@@ -468,6 +468,67 @@ type Config struct {
 	// on every validator, above the chain tip, with all of them restarted together.
 	// See core.ValidatorRules.
 	DelegatorHoldWeightActivationHeight uint64 `toml:"DelegatorHoldWeightActivationHeight"`
+	// StakerPoolTargetFilterActivationHeight is the first block height from which a
+	// validator's staker pool pays only the indexed delegators whose own delegation
+	// points at that validator (PL-EXT-67). A full undelegation that leaves a pending
+	// POS hold in the locked balance does not remove the wallet from the validator's
+	// delegator index, and once the hold clears the wallet may delegate to another
+	// validator: both pools then paid it by its whole locked balance, so the same stake
+	// was paid twice. 0 (the default) keeps paying every indexed delegator. A chain
+	// rule: set the same value on every validator, above the chain tip, with all of
+	// them restarted together. See core.ValidatorRules.
+	StakerPoolTargetFilterActivationHeight uint64 `toml:"StakerPoolTargetFilterActivationHeight"`
+	// POSIntentRefOwnerActivationHeight is the first block height from which a POS
+	// authorization that carries an intent reference another payer or another merchant
+	// already used is refused (PL-EXT-69). The lookup by reference returns the newest
+	// authorization written with it, so a later one from anyone to anyone moved the lookup
+	// to its own record (both stayed valid by id), and a merchant that resolves a payment
+	// by reference alone was shown the other record. From the height the first
+	// authorization written with a reference owns it: the same payer and merchant may
+	// still reuse it (a retry after a void or an expiry), no one else may. 0 (the default)
+	// keeps the newest-wins index. A chain rule: set the same value on every validator,
+	// above the chain tip, with all of them restarted together. See core.ValidatorRules.
+	POSIntentRefOwnerActivationHeight uint64 `toml:"POSIntentRefOwnerActivationHeight"`
+	// LoyaltyProgramSelfTransferActivationHeight is the first block height from which a
+	// transfer from an address to itself earns no loyalty program reward (PL-EXT-61). The
+	// base reward refuses a self-transfer (reason self_transfer); the program reward did
+	// not, so a merchant of a business could send NHB to itself repeatedly and collect the
+	// program reward from the business's paymaster, bounded by the paymaster's balance and
+	// the program's own caps. 0 (the default) keeps paying it. A chain rule: set the same
+	// value on every validator, above the chain tip, with all of them restarted together.
+	// See core.ValidatorRules.
+	LoyaltyProgramSelfTransferActivationHeight uint64 `toml:"LoyaltyProgramSelfTransferActivationHeight"`
+	// PaymasterCapsOnRealFeeActivationHeight is the first block height from which the
+	// sponsorship pre-check and the sponsor's daily cap meters of a sponsored native
+	// transfer use the fee the transfer really debits from the sponsor (the percentage of
+	// the transfer value of the transfer gas policy) whenever that is more than the cost the
+	// sender declares (gas limit times gas price) (PL-EXT-86). The caps and the sponsor's
+	// balance check used the declared cost only, so a transfer that declares a gas price of 0
+	// was assessed and metered at 0 while the sponsor was debited a fee on its whole value,
+	// and the caps never bound. 0 (the default) keeps the declared cost. A chain rule: set
+	// the same value on every validator, above the chain tip, with all of them restarted
+	// together. See core.ValidatorRules.
+	PaymasterCapsOnRealFeeActivationHeight uint64 `toml:"PaymasterCapsOnRealFeeActivationHeight"`
+	// SwapReconcileIDNoCommaActivationHeight is the first block height from which a
+	// TxTypeSwapMarkReconciled transaction is refused when any provider transaction id in its
+	// list contains a comma (PL-EXT-75). The digest the swap admin signs joins the ids with a
+	// comma and no length prefix, so a signature over the two ids [A, B] is also a signature
+	// over the one id "A,B"; refusing a comma in an id removes the ambiguity (an id with a
+	// comma can still be minted, it just cannot be named in a reconcile batch). 0 (the
+	// default) keeps the old behaviour. A chain rule: set the same value on every validator,
+	// above the chain tip, with all of them restarted together. See core.ValidatorRules.
+	SwapReconcileIDNoCommaActivationHeight uint64 `toml:"SwapReconcileIDNoCommaActivationHeight"`
+	// UsernameIndexWriteOnChangeActivationHeight is the first block height from which the table of
+	// registered usernames is written to the state only when it has changed (ledger PL-EXT-85).
+	// Every write of any account re-encoded the whole table and wrote it again, so the work of
+	// one transaction, of a block and of the admission check of a gossiped transaction grew with
+	// the number of names registered on the chain. From this height the table is written again
+	// only after a name was added, removed or changed, and after the state was reset to a
+	// committed root; the state root is the one the earlier way of writing gives. 0 (the
+	// default) keeps writing it on every account write. A chain rule: set the same value on
+	// every validator, above the chain tip, with all of them restarted together. See
+	// core.ValidatorRules.
+	UsernameIndexWriteOnChangeActivationHeight uint64 `toml:"UsernameIndexWriteOnChangeActivationHeight"`
 	// PotsoAbuseGuardsActivationHeight is the first block height from which the five POTSO
 	// abuse-guard values of this node's file are applied as configured (PL-EXT-39, PL-PO-01):
 	// [potso.weights] MinStakeToWinWei and MinEngagementToWin, [potso.abuse]
@@ -491,6 +552,17 @@ type Config struct {
 	// never. A chain rule: set the same height on every validator, above the chain tip, with
 	// all of them restarted together. See core.ValidatorRules.
 	HeartbeatTimestampBoundActivationHeight uint64 `toml:"HeartbeatTimestampBoundActivationHeight"`
+	// HeartbeatBlockBoundsActivationHeight is the first block height from which a heartbeat
+	// transaction in a block must obey the two bounds the mempool already holds (PL-EXT-158 and
+	// the consensus half of PL-EXT-93): its payload timestamp may not be more than a day before
+	// the block's own time, and its device id may not be longer than 256 bytes. Until then a
+	// block could carry a heartbeat dated the year 1, which stores that day and makes the
+	// account's next transaction walk the engagement rollover over some 740,000 days in every
+	// validator, or a device id of hundreds of kilobytes, which is copied into the in-memory
+	// event log. A timestamp of 0 still means the block time and is never refused. 0 (the
+	// default) = never. A chain rule: set the same height on every validator, above the chain
+	// tip, with all of them restarted together. See core.ValidatorRules.
+	HeartbeatBlockBoundsActivationHeight uint64 `toml:"HeartbeatBlockBoundsActivationHeight"`
 	// LendingClosedDayClampActivationHeight is the first block height from which the next
 	// cycle of a fixed-term loan's auto-debit or of a fixed-term deposit's payout is put on
 	// the day of the block that schedules it when its own due day has already passed

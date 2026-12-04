@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"testing"
 
@@ -99,6 +100,41 @@ func TestAnInvalidConsensusMessageFromAPeerIsAnInvalidPayload(t *testing.T) {
 	short.Signature.Signature = short.Signature.Signature[:40]
 	if err := node.ProcessNetworkMessage(bftMessage(t, p2p.MsgTypeProposal, short)); !p2p.IsInvalidPayload(err) {
 		t.Errorf("proposal with a truncated signature: %v, want an invalid payload", err)
+	}
+}
+
+// The four checks at the head of the engine's vote handler and the round check at the head of its proposal handler refuse what no
+// honest validator sends. They returned plain errors, so the peer layer scored such a message as a valid one: a point for the
+// sender and a refreshed last-seen (ledger PL-EXT-159). Each must reach the peer layer as an invalid payload.
+func TestTheEnginesFirstChecksReachThePeerLayerAsInvalidPayloads(t *testing.T) {
+	node, key, addr := bftPeerHarness(t)
+
+	// The checks run before the signature is looked at, so a placeholder signature is enough; what is under test is the mark.
+	vote := func(typ bft.VoteType, round int, hash []byte, scheme bft.SignatureScheme) *p2p.Message {
+		return bftMessage(t, p2p.MsgTypeVote, &bft.SignedVote{
+			Vote:      &bft.Vote{Type: typ, Height: 4, Round: round, BlockHash: hash},
+			Validator: addr,
+			Signature: &bft.Signature{Scheme: scheme, Signature: make([]byte, 65)},
+		})
+	}
+	farProposal := signedBftProposal(t, key, addr, 4)
+	farProposal.Proposal.Round = math.MaxInt32 + 1
+	negativeProposal := signedBftProposal(t, key, addr, 4)
+	negativeProposal.Proposal.Round = -1
+
+	cases := map[string]*p2p.Message{
+		"vote for a round above the hard cap":            vote(bft.Prevote, math.MaxInt32+1, []byte("b"), bft.SignatureSchemeSecp256k1),
+		"vote for a negative round":                      vote(bft.Prevote, -1, []byte("b"), bft.SignatureSchemeSecp256k1),
+		"vote with a hash longer than a header's":        vote(bft.Prevote, 0, make([]byte, sha256.Size+1), bft.SignatureSchemeSecp256k1),
+		"vote that is neither a prevote nor a precommit": vote(bft.VoteType(9), 0, []byte("b"), bft.SignatureSchemeSecp256k1),
+		"vote signed with a scheme other than secp256k1": vote(bft.Prevote, 0, []byte("b"), bft.SignatureSchemeEd25519),
+		"proposal for a round above the hard cap":        bftMessage(t, p2p.MsgTypeProposal, farProposal),
+		"proposal for a negative round":                  bftMessage(t, p2p.MsgTypeProposal, negativeProposal),
+	}
+	for name, msg := range cases {
+		if err := node.ProcessNetworkMessage(msg); !p2p.IsInvalidPayload(err) {
+			t.Errorf("%s: %v, want an invalid payload (the relaying peer must be penalised, not credited)", name, err)
+		}
 	}
 }
 

@@ -72,6 +72,53 @@ type ValidatorRules struct {
 	// is all held counts for nothing. See splitStakeShare.
 	DelegatorHoldWeightActivationHeight uint64
 
+	// StakerPoolTargetFilterActivationHeight (PL-EXT-67): from the height a validator's
+	// staker pool pays only the indexed delegators whose own DelegatedValidator is that
+	// validator. A wallet left in the index by a full undelegation that a pending POS hold
+	// kept from clearing, and that has since delegated to another validator, was paid by
+	// both pools on its whole locked balance. See splitStakeShare.
+	StakerPoolTargetFilterActivationHeight uint64
+
+	// POSIntentRefOwnerActivationHeight (PL-EXT-69): from the height a POS authorize whose
+	// intent reference was already written by an authorization of another payer or another
+	// merchant is refused (ErrPOSIntentRefInUse), so the lookup by reference keeps
+	// resolving to the first one. The same payer and merchant may reuse their own
+	// reference. 0 = never, the newest authorization takes the reference, which is what
+	// both live validators run with. See applyPOSAuthorize.
+	POSIntentRefOwnerActivationHeight uint64
+
+	// LoyaltyProgramSelfTransferActivationHeight (PL-EXT-61): from the height a transfer
+	// from an address to itself earns no loyalty program reward (reason self_transfer, as
+	// the base reward has always refused it). Before it a merchant could send NHB to itself
+	// repeatedly and collect the program reward from its business's paymaster. 0 = never,
+	// which is what both live validators run with. See native/loyalty ApplyProgramReward.
+	LoyaltyProgramSelfTransferActivationHeight uint64
+
+	// PaymasterCapsOnRealFeeActivationHeight (PL-EXT-86): from the height the sponsorship
+	// assessment of a native transfer (balance check and daily cap meters) uses the larger of
+	// the cost the sender declares and the fee the transfer really debits from the sponsor,
+	// ComputeFee("NHB", value) of the governed transfer gas policy. Before it a transfer that
+	// declares a gas price of 0 was assessed and metered at 0 and the caps never bound. 0 =
+	// never, which is what both live validators run with. See EvaluateSponsorship.
+	PaymasterCapsOnRealFeeActivationHeight uint64
+
+	// SwapReconcileIDNoCommaActivationHeight (PL-EXT-75): from the height a
+	// TxTypeSwapMarkReconciled transaction naming a provider transaction id that contains a
+	// comma is refused (ErrSwapAdminInvalidPayload). The digest the swap admin signs joins
+	// the ids with a comma and no length prefix, so a signature over [A, B] was also a
+	// signature over the single id "A,B". 0 = never, which is what both live validators run
+	// with. See applySwapMarkReconciledTransaction.
+	SwapReconcileIDNoCommaActivationHeight uint64
+
+	// UsernameIndexWriteOnChangeActivationHeight (PL-EXT-85): from the height setAccount
+	// writes the table of registered usernames to the state only when the table is not known
+	// to equal what the state holds (a name was added, removed or changed, the state was reset
+	// to a committed root, or this processor has not written it yet), instead of on every
+	// account write. The bytes written are the same, so the state root does not change; the work
+	// of one transaction no longer grows with the number of names. 0 = never, which is what both
+	// live validators run with. See persistUsernameIndexAfterWrite.
+	UsernameIndexWriteOnChangeActivationHeight uint64
+
 	// EscrowEnvelopeChainBindingActivationHeight (PL-EXT-07): from the height the signed
 	// payload of a delegated escrow create, release, refund or dispute and the decision
 	// of an arbitration quorum must carry the network's own chain id ("chainId", a
@@ -97,6 +144,19 @@ type ValidatorRules struct {
 	// the engagement rollover one day at a time, with an event for each day. 0 = never,
 	// which is what both live validators run with. See applyHeartbeat.
 	HeartbeatTimestampBoundActivationHeight uint64
+
+	// HeartbeatBlockBoundsActivationHeight (PL-EXT-158, and the consensus half of PL-EXT-93):
+	// from the height a heartbeat transaction in a block must obey the two bounds the mempool
+	// already holds: its payload timestamp may not be more than a day before the block's own
+	// time (a timestamp of 0 means the block time and is never refused), and its device id may
+	// not be longer than 256 bytes. Before it neither bound exists in a block: a first
+	// heartbeat dated the year 1 stores that day and the account's next transaction walks the
+	// engagement rollover over some 740,000 days, with an event for each, in every validator,
+	// and a device id of hundreds of kilobytes is copied into the in-memory event log. The
+	// mempool refuses both, so only a proposer that skips its own admission can put them into
+	// a block; this rule makes the other validators refuse such a block. 0 = never, which is
+	// what both live validators run with. See applyHeartbeat.
+	HeartbeatBlockBoundsActivationHeight uint64
 
 	// LendingClosedDayClampActivationHeight (PL-EXT-83): from the height the next cycle of a
 	// fixed-term loan's auto-debit or of a fixed-term deposit's payout is put on the day of
@@ -146,6 +206,13 @@ type ValidatorRules struct {
 // be once HeartbeatTimestampBoundActivationHeight has passed (two minutes, the same skew the
 // validator activation check uses for a validator's last heartbeat).
 const heartbeatMaxAheadSeconds = 120
+
+// heartbeatMaxBehindSeconds is how far BEFORE the block's own time a heartbeat's timestamp may
+// be once HeartbeatBlockBoundsActivationHeight has passed: the window the mempool already holds
+// (heartbeatAdmissionWindowSeconds, one day), not a second constant of its own, so the block
+// path and the admission check cannot drift apart. The device id bound is likewise the
+// admission bound, heartbeatDeviceIDMaxBytes.
+const heartbeatMaxBehindSeconds = heartbeatAdmissionWindowSeconds
 
 // ruleActiveAt reports whether a rule whose first height is from applies at height. A
 // zero from is off at every height.

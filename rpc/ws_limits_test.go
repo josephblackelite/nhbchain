@@ -301,15 +301,9 @@ func newServedStreamServer(t *testing.T, cfg ServerConfig) (*Server, string) {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(listener) }()
 	t.Cleanup(func() {
-		// A graceful stop of the gRPC server cannot drain streams served through
-		// net/http (it panics if one is still registered), so stop it outright
-		// first; the graceful stop in Shutdown then has nothing left to drain.
-		srv.serverMu.Lock()
-		grpcServer := srv.grpcServer
-		srv.serverMu.Unlock()
-		if grpcServer != nil {
-			grpcServer.Stop()
-		}
+		// Shutdown itself must cope with streams that are still open: they are
+		// served through net/http, which a graceful stop of the gRPC server cannot
+		// drain (ledger PL-EXT-152).
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

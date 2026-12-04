@@ -171,6 +171,7 @@ func TestRealtimeReadiness(t *testing.T) {
 	if !bytes.Equal(pending.TxHash, txHash) {
 		t.Fatalf("unexpected pending tx hash: %x", pending.TxHash)
 	}
+	assertFinalityTxFields(t, "pending", pending, tx)
 
 	block, err := chain.FinalizeTxs(tx)
 	if err != nil {
@@ -202,6 +203,23 @@ func TestRealtimeReadiness(t *testing.T) {
 	}
 	if finalized.Timestamp != block.Header.Timestamp {
 		t.Fatalf("unexpected timestamp: %d", finalized.Timestamp)
+	}
+	assertFinalityTxFields(t, "finalized", finalized, tx)
+}
+
+// assertFinalityTxFields checks the fields that say what the transaction behind
+// a reference is (ledger PL-EXT-143), on the update the node really published
+// for a submitted and then committed transaction.
+func assertFinalityTxFields(t *testing.T, label string, update core.POSFinalityUpdate, tx *types.Transaction) {
+	t.Helper()
+	if update.TxType != tx.Type {
+		t.Fatalf("%s: tx type %#x, want %#x", label, update.TxType, tx.Type)
+	}
+	if update.Value == nil || update.Value.Cmp(tx.Value) != 0 {
+		t.Fatalf("%s: value %v, want %v", label, update.Value, tx.Value)
+	}
+	if !bytes.Equal(update.Recipient, tx.To) {
+		t.Fatalf("%s: recipient %x, want %x", label, update.Recipient, tx.To)
 	}
 }
 

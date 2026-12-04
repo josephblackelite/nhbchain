@@ -131,6 +131,7 @@ Defaults apply for every omitted key:
 | `auth.allowAnonymous` | `false` |
 | `auth.clockSkew` | `2m` |
 | `security.allowInsecure` | `false` |
+| `ipv4RateLimitPrefix` | `24` |
 
 Other keys: `services[]` (`name`, `endpoint`, `timeout`, `insecureSkipVerify`),
 `rateLimits[]` (`id`, `requestsPerMinute` or `ratePerSecond`, `burst`, `paths`),
@@ -173,7 +174,13 @@ by matching `services[]` entries in the YAML file:
 Limits are token buckets keyed by rate-limit key and client identity. The limiter
 runs before authentication, so the identity is never taken from a header the caller
 chooses: it is the address the connection came from (an IPv6 address counts as its
-`/64`). `X-API-Key` plays no part. When that peer is listed in `trustedProxies` (IP
+`/64`, and an IPv4 address as its network of `ipv4RateLimitPrefix` bits, a `/24` unless
+the key says otherwise: whoever rents a `/24` can send from any of its 256 addresses,
+so each address on its own would give that actor 256 times the allowance). Clients that
+really share a `/24` (an office, a carrier's address pool) share one bucket; if honest
+users are throttled for that reason, set a longer prefix, up to `32` for the exact
+address. The setting takes 16 to 32 (0 or no key is the default) and the gateway
+refuses a value outside that range. `X-API-Key` plays no part. When that peer is listed in `trustedProxies` (IP
 addresses or CIDR ranges), the client address the proxy relayed is used instead: the
 rightmost `X-Forwarded-For` entry that is not itself a listed proxy, or `X-Real-IP`
 when there is no `X-Forwarded-For`. A header that does not hold a usable address is

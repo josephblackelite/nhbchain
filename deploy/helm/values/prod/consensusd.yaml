@@ -72,6 +72,13 @@ config:
     LendingPoolLimitsActivationHeight = 3359500
     LendingMaxPools = 64
     LendingPoolIDMaxLength = 64
+    StakerPoolTargetFilterActivationHeight = 3422000
+    POSIntentRefOwnerActivationHeight = 3422000
+    LoyaltyProgramSelfTransferActivationHeight = 3422000
+    PaymasterCapsOnRealFeeActivationHeight = 3422000
+    SwapReconcileIDNoCommaActivationHeight = 3422000
+    UsernameIndexWriteOnChangeActivationHeight = 3422000
+    HeartbeatBlockBoundsActivationHeight = 3422000
     [mempool]
     MaxTransactions = 20000
     [p2p]

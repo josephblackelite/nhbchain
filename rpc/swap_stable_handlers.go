@@ -12,6 +12,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	"nhbchain/core/types"
 	"nhbchain/stablequote"
 )
 
@@ -253,8 +254,8 @@ func quoteCrossAsset(engine stablequote.Engine, payAsset string, getAsset string
 	if !payOK || !getOK || payRate <= 0 || getRate <= 0 {
 		return "", stablequote.ErrPriceUnavailable
 	}
-	amountIn := new(big.Int)
-	if _, ok := amountIn.SetString(strings.TrimSpace(amountInWei), 10); !ok || amountIn.Sign() <= 0 {
+	amountIn, ok := types.ParseDecimal(strings.TrimSpace(amountInWei))
+	if !ok || amountIn.Sign() <= 0 {
 		return "", errors.New("amountIn must be a positive integer string")
 	}
 	payRateFloat := new(big.Float).SetPrec(256).SetFloat64(payRate)
@@ -286,6 +287,11 @@ func parseFlexibleAmount(raw json.RawMessage) (float64, error) {
 		text = strings.TrimSpace(text)
 		if text == "" {
 			return 0, nil
+		}
+		// A big.Float reads its digits in time quadratic in their number, as a big
+		// integer does: bound the text first (PL-EXT-85).
+		if len(text) > types.MaxDecimalDigits {
+			return 0, errors.New("amount string must be numeric")
 		}
 		value, ok := new(big.Float).SetString(text)
 		if !ok {

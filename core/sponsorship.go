@@ -302,6 +302,21 @@ func (sp *StateProcessor) EvaluateSponsorship(tx *types.Transaction) (*Sponsorsh
 		gasPrice = new(big.Int).Set(tx.GasPrice)
 	}
 	gasCost := new(big.Int).Mul(new(big.Int).SetUint64(tx.GasLimit), gasPrice)
+	// From PaymasterCapsOnRealFeeActivationHeight (PL-EXT-86) a native transfer is assessed
+	// and metered at the larger of what the sender declares and what the transfer really
+	// debits from the sponsor: ComputeFee("NHB", value) of the governed policy, which is
+	// what the fast path in applyTransaction takes from a sponsor whatever the declared
+	// price. With a declared price of 0 the budget was 0 and checkPaymasterCaps returned at
+	// once, so the caps never bound and the meters never moved.
+	if tx.Type == types.TxTypeTransfer && ruleActiveAt(sp.validatorRules.PaymasterCapsOnRealFeeActivationHeight, sp.blockHeight()) {
+		policy, policyErr := sp.effectiveTransferGasPolicy()
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		if fee := policy.ComputeFee("NHB", tx.Value); fee.Cmp(gasCost) > 0 {
+			gasCost = fee
+		}
+	}
 	assessment.GasCost = gasCost
 	assessment.GasPrice = gasPrice
 

@@ -76,7 +76,7 @@ Ban length is `PeerBanDuration` (`[p2p] BanDurationSeconds`; 3600 in the repo
 
 | Event | Trigger | Action |
 | --- | --- | --- |
-| Handshake violation | Chain ID or genesis mismatch in a handshake that is signed by the node it names | Ban for `PeerBanDuration` (reputation ban plus peerstore `SetBan` and `RecordViolation`). Never applied to a configured persistent peer. |
+| Handshake for another network | Chain ID or genesis mismatch | The connection is closed. Nothing is held against the node ID in the packet, even when the node signed it: the signature covers the other network's chain ID and genesis and a nonce the signer chose, so anyone who has seen it can send it here. |
 | Handshake refused | Signature that does not match the claimed node ID, a replayed nonce, a proof (`hs2auth`) that does not verify, or no offer of the challenge extension when `HandshakeChallenge = "require"` | The connection is closed. Nothing is held against the node ID in the packet. |
 | Protocol violation | Malformed frame or payload, oversize frame, an unsolicited or oversized `PexAddresses`, a payload the node handler reports as invalid (a transaction that fails validation, or a block that the node rejects for its content when it syncs from a peer; a failure of the node's own storage is not one) | Score -5, peer disconnected; banned if the score crosses `-BanScore`. |
 | Invalid message rate | At least 50% invalid messages among at least 5 messages within one minute (`invalidRateThresholdPerc`, `invalidRateSampleSize`, `invalidRateWindow`) | Disconnect and ban. |
@@ -88,7 +88,7 @@ Ban length is `PeerBanDuration` (`[p2p] BanDurationSeconds`; 3600 in the repo
 | Operator ban | `net_ban` RPC or gRPC `BanPeer` | Ban for the requested seconds (default `PeerBanDuration`); peer disconnected. |
 
 Score-based bans never apply to persistent peers (their score is held at or
-below 0 and no ban is set), and neither do handshake bans; operator bans do.
+below 0 and no ban is set); operator bans do.
 
 Banned records are kept longer than the others when the peerstore (2,048
 records) or the reputation table (4,096 records) is full, but only while they
@@ -111,8 +111,7 @@ budgets) count an IPv4 address on its own and an IPv6 address as its /64 network
 A refused connection is closed, and a warning
 `Inbound connection refused: too many connections or handshakes` is logged at
 most once a second. Nothing is recorded about a peer before it has been
-registered, except the ban for a signed chain ID or genesis mismatch (see
-[Ban reasons](#ban-reasons-and-default-actions)).
+registered.
 
 ## Requests for chain data
 

@@ -79,8 +79,15 @@ func TestShippedConfigReadsEveryActivationSettingOperatorsTurnOn(t *testing.T) {
 	set("ZNHBCurveScaleActivationHeight", "1773000")
 	set("ZNHBCurveScaleFactor", "10")
 	set("DelegatorHoldWeightActivationHeight", "1771000")
+	set("StakerPoolTargetFilterActivationHeight", "1776000")
+	set("POSIntentRefOwnerActivationHeight", "1777000")
+	set("LoyaltyProgramSelfTransferActivationHeight", "1778000")
+	set("PaymasterCapsOnRealFeeActivationHeight", "1779000")
+	set("SwapReconcileIDNoCommaActivationHeight", "1780000")
+	set("UsernameIndexWriteOnChangeActivationHeight", "1781000")
 	set("PotsoAbuseGuardsActivationHeight", "1772000")
 	set("HeartbeatTimestampBoundActivationHeight", "1773000")
+	set("HeartbeatBlockBoundsActivationHeight", "1782000")
 	set("LendingClosedDayClampActivationHeight", "1774000")
 	set("SlashSparesPOSHoldsActivationHeight", "1775000")
 	set("EscrowEnvelopeChainBindingActivationHeight", "1772000")
@@ -161,8 +168,15 @@ func TestShippedConfigReadsEveryActivationSettingOperatorsTurnOn(t *testing.T) {
 		"ZNHBCurveScaleActivationHeight":                      {cfg.ZNHBCurveScaleActivationHeight, 1773000},
 		"ZNHBCurveScaleFactor":                                {cfg.ZNHBCurveScaleFactor, 10},
 		"DelegatorHoldWeightActivationHeight":                 {cfg.DelegatorHoldWeightActivationHeight, 1771000},
+		"StakerPoolTargetFilterActivationHeight":              {cfg.StakerPoolTargetFilterActivationHeight, 1776000},
+		"POSIntentRefOwnerActivationHeight":                   {cfg.POSIntentRefOwnerActivationHeight, 1777000},
+		"LoyaltyProgramSelfTransferActivationHeight":          {cfg.LoyaltyProgramSelfTransferActivationHeight, 1778000},
+		"PaymasterCapsOnRealFeeActivationHeight":              {cfg.PaymasterCapsOnRealFeeActivationHeight, 1779000},
+		"SwapReconcileIDNoCommaActivationHeight":              {cfg.SwapReconcileIDNoCommaActivationHeight, 1780000},
+		"UsernameIndexWriteOnChangeActivationHeight":          {cfg.UsernameIndexWriteOnChangeActivationHeight, 1781000},
 		"PotsoAbuseGuardsActivationHeight":                    {cfg.PotsoAbuseGuardsActivationHeight, 1772000},
 		"HeartbeatTimestampBoundActivationHeight":             {cfg.HeartbeatTimestampBoundActivationHeight, 1773000},
+		"HeartbeatBlockBoundsActivationHeight":                {cfg.HeartbeatBlockBoundsActivationHeight, 1782000},
 		"LendingClosedDayClampActivationHeight":               {cfg.LendingClosedDayClampActivationHeight, 1774000},
 		"SlashSparesPOSHoldsActivationHeight":                 {cfg.SlashSparesPOSHoldsActivationHeight, 1775000},
 		"EscrowEnvelopeChainBindingActivationHeight":          {cfg.EscrowEnvelopeChainBindingActivationHeight, 1772000},
