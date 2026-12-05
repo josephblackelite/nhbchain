@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"nhbchain/core/types"
 )
 
 const stakingModulePausedMessage = "staking module paused"
@@ -44,7 +46,7 @@ func parseAmount(amount string) (*big.Int, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("amount is required")
 	}
-	value, ok := new(big.Int).SetString(trimmed, 10)
+	value, ok := types.ParseDecimal(trimmed)
 	if !ok {
 		return nil, fmt.Errorf("invalid amount")
 	}

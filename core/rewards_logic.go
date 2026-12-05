@@ -509,10 +509,19 @@ func (sp *StateProcessor) splitStakeShare(manager *nhbstate.Manager, validatorAd
 	if validatorBasis.Sign() > 0 {
 		subWeights = append(subWeights, epoch.Weight{Address: append([]byte(nil), validatorAddr...), Stake: validatorBasis})
 	}
+	filterTarget := ruleActiveAt(sp.validatorRules.StakerPoolTargetFilterActivationHeight, sp.blockHeight())
 	for _, delegator := range delegators {
 		delegatorAddr := append([]byte(nil), delegator[:]...)
 		delegatorAcc, err := sp.getAccount(delegatorAddr)
 		if err != nil || delegatorAcc.LockedZNHB == nil || delegatorAcc.LockedZNHB.Sign() <= 0 {
+			continue
+		}
+		// From StakerPoolTargetFilterActivationHeight (PL-EXT-67) an indexed delegator
+		// is paid only by the validator it is delegated to now. The index entry of a
+		// wallet that undelegated fully while a pending POS hold kept its locked
+		// balance above zero is never removed, and the wallet may delegate again to
+		// another validator once the hold clears.
+		if filterTarget && !bytes.Equal(delegatorAcc.DelegatedValidator, validatorAddr) {
 			continue
 		}
 		weight := new(big.Int).Set(delegatorAcc.LockedZNHB)

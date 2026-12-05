@@ -55,11 +55,10 @@ big-endian) || genesisHash || nonce || nodeId string)`. The verifier recovers th
 public key from the signature and requires that the node id derived from it
 equals the claimed `nodeId`; there is no public key field. A repeated nonce from
 the same node id within 10 minutes is rejected as a replay, and nothing is held
-against the node that signed it. A chain id or genesis hash mismatch bans the
-claimed node id for the ban duration only when the handshake signature really comes
-from that node id (`handshakeSignedByClaimedNode`), so a forged handshake cannot get
-someone else's id banned; a signature failure bans nothing, and a configured
-persistent peer is never banned on handshake evidence (`markHandshakeViolation`).
+against the node that signed it. A chain id or genesis hash mismatch is refused
+and nothing is held against the claimed node id either: the hello is signed for
+another network, so anyone who has seen it can send it here. A signature failure
+bans nothing. No handshake evidence bans a node id.
 
 ## Limits on remote peers
 

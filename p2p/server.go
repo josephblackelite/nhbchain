@@ -1120,13 +1120,9 @@ func (s *Server) initPeer(conn net.Conn, inbound bool, persistent bool, dialAddr
 		return err
 	}
 
-	// Apart from a ban for a handshake that the node itself signed for another
-	// chain or genesis (markHandshakeViolation, recorded while the handshake is
-	// verified), nothing about the peer is recorded or persisted before
-	// registerPeer has accepted it: a handshake proves only that the remote holds
-	// some key, and a peer that never gets a slot must not leave state behind.
-	// Those bans are held within a bounded share of the peerstore and the
-	// reputation table.
+	// Nothing about the peer is recorded or persisted before registerPeer has
+	// accepted it: a handshake proves only that the remote holds some key, and a
+	// peer that never gets a slot must not leave state behind.
 	s.recordPeerHandshake(remote)
 	if s.pex != nil {
 		for _, addr := range addresses {
@@ -2178,6 +2174,7 @@ func (s *Server) adjustScore(id string, delta int) ReputationStatus {
 	}
 	persistent := s.isConfiguredPersistentPeer(id)
 	status := s.reputation.Adjust(id, delta, s.now(), persistent)
+	s.persistBan(id, status)
 	s.updatePeerGreylist(id, status.Greylisted)
 	s.updatePeerRecordScore(id, status.Score)
 	if s.metricsCollector != nil {
@@ -2255,10 +2252,36 @@ func (s *Server) applyBan(id string, persistent bool) {
 	if s.reputation == nil {
 		return
 	}
-	s.reputation.Adjust(id, -s.cfg.BanScore, s.now(), persistent)
+	status := s.reputation.Adjust(id, -s.cfg.BanScore, s.now(), persistent)
+	s.persistBan(id, status)
 	s.mu.Lock()
 	delete(s.metrics, id)
 	s.mu.Unlock()
+}
+
+// persistBan keeps a ban the reputation table has just given in the peer store as well,
+// with the same expiry. The reputation table lives in memory only, so a ban for flooding or
+// for invalid messages was lost when the node restarted and the peer connected again at once
+// (ledger PL-EXT-153). The connection check already reads the peer store's ban (PL-EXT-84
+// item (b)); this writes the ban it reads. A configured persistent peer is never banned, as
+// before; a peer the store does not hold (it was dropped from a full table) cannot carry a
+// ban and no record is made for it here, because a record is made only for a peer that was
+// accepted; a ban that is already stored with the same or a later expiry is left as it is.
+func (s *Server) persistBan(id string, status ReputationStatus) {
+	if s == nil || s.peerstore == nil || id == "" || !status.Banned || status.Until.IsZero() {
+		return
+	}
+	if s.isConfiguredPersistentPeer(id) {
+		return
+	}
+	if entry, ok := s.peerstore.ByNodeID(id); ok && !status.Until.After(entry.BannedUntil) {
+		return
+	}
+	if err := s.peerstore.SetBan(id, status.Until); err != nil {
+		s.log().Debug("Ban not recorded in peerstore",
+			logging.MaskField("peer_id", id),
+			slog.Any("error", err))
+	}
 }
 
 func uniqueStrings(values []string) []string {

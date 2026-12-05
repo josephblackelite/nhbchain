@@ -1049,7 +1049,11 @@ func (s *Server) Serve(listener net.Listener) error {
 	s.serverMu.Unlock()
 
 	defer func() {
-		grpcServer.GracefulStop()
+		// Stop, not GracefulStop: the streams are served through net/http
+		// (grpcHandler), and GracefulStop calls Drain on every registered
+		// transport, which that transport does not implement; it panics with a
+		// stream open (ledger PL-EXT-152).
+		grpcServer.Stop()
 		s.serverMu.Lock()
 		s.httpServer = nil
 		s.grpcServer = nil
@@ -1070,16 +1074,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	s.serverMu.Unlock()
 
 	if grpcSrv != nil {
-		done := make(chan struct{})
-		go func() {
-			grpcSrv.GracefulStop()
-			close(done)
-		}()
-		select {
-		case <-ctx.Done():
-			grpcSrv.Stop()
-		case <-done:
-		}
+		// Stop ends every open finality stream (a client reconnects with its
+		// cursor). GracefulStop is not usable here: the streams are served
+		// through net/http, and it panics "Drain() is not implemented" while
+		// one is open, in a goroutine, which takes the whole process down
+		// (ledger PL-EXT-152).
+		grpcSrv.Stop()
 	}
 
 	if srv == nil {
@@ -1704,6 +1704,16 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		writeError(w, http.StatusBadRequest, nil, codeInvalidRequest, "request body required", nil)
+		return
+	}
+	// A number of more than types.MaxDecimalDigits digits is refused before anything
+	// reads it: turning a decimal into a big integer takes time quadratic in its
+	// length, so one body at the size limit cost about a second of a core, and the
+	// per-source limiter below only counts a request after it has been read
+	// (ledger PL-EXT-85, claim 2). This covers a number written bare; a number in a
+	// string is bounded where the string is read (types.ParseDecimal).
+	if err := types.CheckJSONNumbers(body); err != nil {
+		writeError(w, http.StatusBadRequest, nil, codeInvalidRequest, "a number in the request has too many digits", nil)
 		return
 	}
 
@@ -3850,6 +3860,11 @@ func (s *Server) handleSendTransaction(w http.ResponseWriter, r *http.Request, r
 		if err != nil || raw == "" {
 			return nil, err
 		}
+		// A decimal string is read in time quadratic in its length (a hexadecimal one
+		// in linear time), so its length is bounded before it is read (PL-EXT-85).
+		if base == 10 && len(raw) > types.MaxDecimalDigits {
+			return nil, fmt.Errorf("%s has too many digits", name)
+		}
 		b, ok := new(big.Int).SetString(raw, base)
 		if !ok {
 			return nil, fmt.Errorf("invalid %s string format", name)
@@ -3864,6 +3879,9 @@ func (s *Server) handleSendTransaction(w http.ResponseWriter, r *http.Request, r
 		raw, base, err := parseNumericString(val, name)
 		if err != nil || raw == "" {
 			return 0, err
+		}
+		if base == 10 && len(raw) > types.MaxDecimalDigits {
+			return 0, fmt.Errorf("%s has too many digits", name)
 		}
 		b, ok := new(big.Int).SetString(raw, base)
 		if !ok {
@@ -4269,7 +4287,7 @@ func (s *Server) handleZNHBQuoteBuy(w http.ResponseWriter, _ *http.Request, req 
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "invalid znhbAmount parameter", err.Error())
 		return
 	}
-	znhbAmount, ok := new(big.Int).SetString(strings.TrimSpace(amountStr), 10)
+	znhbAmount, ok := types.ParseDecimal(strings.TrimSpace(amountStr))
 	if !ok || znhbAmount.Sign() <= 0 {
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "znhbAmount must be a positive decimal integer (attoZNHB)", nil)
 		return

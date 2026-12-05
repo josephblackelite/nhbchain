@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -226,6 +227,7 @@ func main() {
 	if len(trustedProxies) == 0 {
 		logger.Println("trustedProxies is empty: rate limits are keyed on the connecting peer address and forwarded client addresses are ignored, so clients behind a proxy share one bucket per proxy address until the proxy is listed")
 	}
+	logger.Printf("rate limits count every IPv4 client of one /%d network as one client (ipv4RateLimitPrefix; an IPv6 client counts as its /64)", cfg.RateLimitIPv4Prefix())
 
 	router, err := routes.New(routes.Config{
 		Routes: []routes.ServiceRoute{
@@ -292,7 +294,7 @@ func main() {
 		},
 		CompatHandler: compatHandler,
 		Authenticator: auth,
-		RateLimiter:   middleware.NewRateLimiter(rateLimits, logger, middleware.WithTrustedProxies(trustedProxies)),
+		RateLimiter:   newRateLimiter(rateLimits, logger, trustedProxies, cfg),
 		Observability: obs,
 		CORS: middleware.CORSConfig{
 			AllowedOrigins:   []string{"*"},
@@ -368,6 +370,14 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		logger.Printf("graceful shutdown failed: %v", err)
 	}
+}
+
+// newRateLimiter builds the gateway's limiter: the listed proxies are believed
+// about the client address, and every IPv4 client of one network of the
+// configured size (a /24 unless ipv4RateLimitPrefix says otherwise) counts as
+// one client (PL-EXT-64).
+func newRateLimiter(limits map[string]middleware.RateLimit, logger *log.Logger, trusted []netip.Prefix, cfg config.Config) *middleware.RateLimiter {
+	return middleware.NewRateLimiter(limits, logger, middleware.WithTrustedProxies(trusted), middleware.WithIPv4Prefix(cfg.RateLimitIPv4Prefix()))
 }
 
 func ensureServiceConfig(env string, cfg config.Config) (map[string]string, error) {

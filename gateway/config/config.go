@@ -48,6 +48,32 @@ type Config struct {
 	// front of the gateway. Only a request that arrives from one of them has its
 	// X-Forwarded-For / X-Real-IP client address believed by the rate limiter.
 	TrustedProxies []string `yaml:"trustedProxies"`
+	// IPv4RateLimitPrefix is how many leading bits of an IPv4 client address name
+	// the client for the rate limiter: every address of one network of that size
+	// shares one bucket. Zero, or no key, means DefaultIPv4RateLimitPrefix (a /24);
+	// 32 limits each address on its own. Accepted values are 16 to 32 (PL-EXT-64).
+	IPv4RateLimitPrefix int `yaml:"ipv4RateLimitPrefix"`
+}
+
+const (
+	// DefaultIPv4RateLimitPrefix is the group of IPv4 addresses that stands for
+	// one client when ipv4RateLimitPrefix is not set: a /24, so that one rented
+	// network cannot hold 256 times the allowance of one address. Clients that
+	// share a /24 (an office, a carrier's address pool) share a bucket; an
+	// operator who sees honest users throttled for that reason sets a longer
+	// prefix, up to 32 for the exact address.
+	DefaultIPv4RateLimitPrefix = 24
+	// MinIPv4RateLimitPrefix is the widest group the setting accepts (a /16).
+	MinIPv4RateLimitPrefix = 16
+)
+
+// RateLimitIPv4Prefix is the prefix the rate limiter uses for IPv4 clients: the
+// configured value, or the default when none is set.
+func (cfg Config) RateLimitIPv4Prefix() int {
+	if cfg.IPv4RateLimitPrefix == 0 {
+		return DefaultIPv4RateLimitPrefix
+	}
+	return cfg.IPv4RateLimitPrefix
 }
 
 type AuthConfig struct {
@@ -184,6 +210,9 @@ func (cfg *Config) Validate() error {
 	}
 	if cfg.Auth.AllowAnonymous && !cfg.Auth.allowAnonymousSet {
 		return fmt.Errorf("auth.allowAnonymous must be explicitly set to true to enable anonymous access")
+	}
+	if p := cfg.IPv4RateLimitPrefix; p != 0 && (p < MinIPv4RateLimitPrefix || p > 32) {
+		return fmt.Errorf("ipv4RateLimitPrefix %d is out of range: write a value from %d to 32, or leave it out for /%d", p, MinIPv4RateLimitPrefix, DefaultIPv4RateLimitPrefix)
 	}
 	trimmed := make([]string, len(cfg.Auth.OptionalPaths))
 	for i, path := range cfg.Auth.OptionalPaths {

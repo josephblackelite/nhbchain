@@ -469,9 +469,84 @@ senderless design of `main` is ever brought here, its own registry namespace (co
   only two things, a delegation (`StakeDelegate` and the reward engine's settlement of
   it) and a POS hold, so the locked balance less the holds is what the wallet delegated.
   A wallet is delegated to one validator at a time (a second delegation to another
-  validator is refused until the first is fully undelegated), so it is indexed under at
-  most one. Changed only with all validators restarted together, to a height above the
-  chain tip.
+  validator is refused while its locked balance is above zero), but it can be indexed
+  under more than one: see `StakerPoolTargetFilterActivationHeight` below. Changed only
+  with all validators restarted together, to a height above the chain tip.
+- `StakerPoolTargetFilterActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height the staker pool
+  of an epoch (`splitStakeShare`) pays an indexed delegator only when the delegator's own
+  `DelegatedValidator` is the validator being paid. A full undelegation removes the wallet
+  from the validator's delegator index only when the locked balance reaches zero, and a
+  pending POS hold keeps it above zero; once the hold is captured, voided or expired the
+  wallet may delegate to another validator (the switch check reads the locked balance, now
+  zero) while the old validator still lists it, and both pools then paid it by its whole
+  locked balance (ledger PL-EXT-67). The field is read from the delegator's account at
+  settlement, so it is the same on every node. Before the height every indexed delegator
+  is paid, as before. The stale index entry itself is not removed; it is skipped. Changed
+  only with all validators restarted together, to a height above the chain tip.
+- `POSIntentRefOwnerActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height a POS authorize
+  whose `intent_ref` was already written by an authorization of another payer or another
+  merchant is refused (`ErrPOSIntentRefInUse`, in `applyPOSAuthorize`, before any ZNHB is
+  locked), so `pos_getAuthorizationByIntentRef` keeps resolving to the first authorization
+  written with a reference. The same payer and merchant may reuse their own reference (a
+  retry after a void or an expiry) and the index then points at the newer record of that
+  pair. Before the height the index is written by every authorize and the newest wins: a
+  later authorization from anyone to anyone moved the lookup to its record (ledger
+  PL-EXT-69). The refusal is a read of the index the lifecycle itself writes, so it is the
+  same on every node; the first owner of a reference never changes, so the block builder
+  prunes the refused transaction. Changed only with all validators restarted together, to
+  a height above the chain tip.
+- `LoyaltyProgramSelfTransferActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height a transfer from
+  an address to itself earns no loyalty program reward: `ApplyProgramReward`
+  (`native/loyalty/engine_program.go`) skips it with the reason `self_transfer`, as the base
+  reward has always done, before the program, the business or the paymaster is read.
+  Before the height a merchant of a business could send NHB to itself repeatedly and
+  collect the program reward from the business's paymaster, bounded by the paymaster's
+  balance and the program's own caps (ledger PL-EXT-61). The state the engine is given
+  reports the rule through `LoyaltyProgramSelfTransferRefused`; a state that does not
+  carry it behaves as before. Changed only with all validators restarted together, to a
+  height above the chain tip.
+- `PaymasterCapsOnRealFeeActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height the sponsorship
+  assessment of a native transfer (`EvaluateSponsorship`: the sponsor's balance check and the
+  global, merchant and device cap meters, which book the assessed budget) uses the larger of
+  the cost the sender declares (gas limit times gas price) and the fee the transfer really
+  debits from the sponsor, `ComputeFee("NHB", value)` of the governed transfer gas policy,
+  which is what the fast path takes from a sponsor whatever price the sender declared.
+  Before the height a transfer that declared a gas price of 0 was assessed and metered at 0
+  (`checkPaymasterCaps` returns at once for a budget of 0) while the sponsor was debited a
+  fee on its whole value, so the caps never bound and the meters never moved (ledger
+  PL-EXT-86). The fee is read from the governed schedule at the block's height, so it is
+  the same on every node. Only native transfers are changed. Changed only with all
+  validators restarted together, to a height above the chain tip.
+- `SwapReconcileIDNoCommaActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height
+  `applySwapMarkReconciledTransaction` refuses (`ErrSwapAdminInvalidPayload`, pruned by the
+  block builder) a batch that names a provider transaction id containing a comma. The digest
+  the swap admin signs (`SwapMarkReconciledSigningHash`) joins the ids with a comma and no
+  length prefix, so before the height a signature over the two ids `[A, B]` was also a
+  signature over the one id `"A,B"` and could mark a voucher with that id reconciled that the
+  admin never named (ledger PL-EXT-75). Refusing a comma removes the ambiguity; a voucher whose
+  id contains a comma can still exist, it just cannot be named in a reconcile batch. Changed
+  only with all validators restarted together, to a height above the chain tip.
+- `UsernameIndexWriteOnChangeActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). The table of registered usernames
+  is one value in the state (`usernameIndexKey`). `setAccount` used to encode the whole
+  table and write it on every account write, so the work of a transaction, of a block and of
+  the admission check of a gossiped transaction grew with the number of names (ledger
+  PL-EXT-85). From the height `setAccount` writes it again only when the table is not known
+  to equal what the state holds: after a name was added, removed or changed, after the state
+  was reset to a committed root (`ResetToRoot`, and the reset the EVM path makes to the root
+  it committed), and in a processor that has not written it yet (a restart, a snapshot, a
+  rebuilt processor). The value written is the same bytes, so the state root is the one the
+  earlier way of writing gives; the rule changes work, not state, and a processor that is
+  dirty and one that is clean give the same root for the same transactions. The only
+  writers of the key are `persistUsernameIndex` and the unused `ResetUsernameIndex` of
+  `core/state`; a test fails when another appears. Below the height (and at height 0 = no
+  block context) every account write writes the table as before. Changed only with all
+  validators restarted together, to a height above the chain tip.
 - `PotsoAbuseGuardsActivationHeight` must be identical on every validator
   (`config/config.go`; carried as `core.ValidatorRules`), and so must the five guard values
   it governs: `MinStakeToWinWei` and `MinEngagementToWin` (`[potso.weights]`),
@@ -501,6 +576,27 @@ senderless design of `main` is ever brought here, its own registry namespace (co
   one event per day, so a timestamp dated year 9999 made every validator walk about 2.9
   million days (ledger PL-EXT-71). A heartbeat already on the chain is replayed as it was.
   Changed only with all validators restarted together, to a height above the chain tip.
+- `HeartbeatBlockBoundsActivationHeight` must be identical on every validator
+  (`config/config.go`; carried as `core.ValidatorRules`). From the height `applyHeartbeat`
+  also refuses, before it changes anything and with `ErrHeartbeatTooSoon` (so the mempool
+  prunes it), a heartbeat whose payload timestamp is more than `heartbeatMaxBehindSeconds`
+  (one day) before the block's own time and a heartbeat whose device id is longer than
+  `heartbeatDeviceIDMaxBytes` (256 bytes); a timestamp of 0 still means the block time. The two
+  constants are the mempool's own admission bounds, shared (an honest heartbeat is dated at
+  its sender's clock, seconds from the block time, not a day), and a block that carries one
+  the mempool would have refused is refused by the other validators (ledger PL-EXT-158 and
+  PL-EXT-93). A heartbeat that the mempool admitted at the very edge of its window can be
+  refused here when the block is a few seconds later; it is pruned, as any refused
+  heartbeat is. The reason:
+  `rolloverEngagement` walks one day at a time from the account's stored day, so a first
+  heartbeat dated the year 1 stored that day and the account's next transaction walked some
+  740,000 days in every validator, with an event for each; a long device id is copied into
+  the event log, which is bounded by the number of events, not by their size. Before the
+  height (and with the height 0 = never) neither bound applies in a block, as on both live
+  validators; a heartbeat already on the chain is replayed as it was. Not covered: an account
+  that already holds an old engagement day (the count on the live chain was not read) still
+  walks its days on its next transaction. Changed only with all validators restarted
+  together, to a height above the chain tip.
 - `LendingClosedDayClampActivationHeight` must be identical on every validator
   (`config/config.go`; carried as `core.ValidatorRules`). From the height
   `scheduleNextLendingAutoDebit` and `scheduleNextLendingDepositPayout` put the next cycle

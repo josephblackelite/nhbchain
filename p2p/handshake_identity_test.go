@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"testing"
@@ -322,15 +323,27 @@ func TestReplayedHandshakeOverTheWireCannotLockOutTheNodeThatSignedIt(t *testing
 	}
 }
 
-// A ban is for a node that signed the wrong chain or genesis itself, and never
-// for a configured persistent peer, whose recovery must not wait for a ban to
-// run out.
-func TestSignedHandshakeViolationBansOnlyNodesThatAreNotConfiguredPersistent(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(fmt.Sprintf("persistent=%v", persistent), func(t *testing.T) {
+// A hello for another chain or genesis is refused and holds nothing against the
+// node ID it names, even when the node signed it itself: the signature covers the
+// other network's chain ID and genesis and a nonce the signer chose, so anyone who
+// has seen the hello can send it here (ledger PL-EXT-84 item d). A configured
+// persistent peer is no different, and its recovery never waits for a ban.
+func TestHandshakeForAnotherChainOrGenesisBansNobody(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		persistent bool
+		other      func(cfg ServerConfig) ServerConfig
+		want       error
+	}{
+		{"another chain", false, func(c ServerConfig) ServerConfig { c.ChainID = 2; return c }, errHandshakeChainMismatch},
+		{"another chain, configured persistent", true, func(c ServerConfig) ServerConfig { c.ChainID = 2; return c }, errHandshakeChainMismatch},
+		{"another genesis", false, func(c ServerConfig) ServerConfig { return identityTestConfig(0xD8) }, errHandshakeGenesisMismatch},
+		{"another genesis, configured persistent", true, func(c ServerConfig) ServerConfig { return identityTestConfig(0xD8) }, errHandshakeGenesisMismatch},
+	} {
+		persistent := tc.persistent
+		t.Run(tc.name, func(t *testing.T) {
 			localCfg := identityTestConfig(0xD7)
-			remoteCfg := identityTestConfig(0xD7)
-			remoteCfg.ChainID = 2
+			remoteCfg := tc.other(identityTestConfig(0xD7))
 			local := NewServer(noopHandler{}, mustKey(t), localCfg)
 			store := newTestPeerstore(t)
 			local.SetPeerstore(store)
@@ -343,17 +356,17 @@ func TestSignedHandshakeViolationBansOnlyNodesThatAreNotConfiguredPersistent(t *
 			if err != nil {
 				t.Fatalf("build handshake: %v", err)
 			}
-			if err := local.verifyHandshake(packet); err == nil {
-				t.Fatalf("a handshake for another chain must be rejected")
+			if err := local.verifyHandshake(packet); !errors.Is(err, tc.want) {
+				t.Fatalf("a handshake for another chain or genesis must be rejected with %v, got %v", tc.want, err)
 			}
 
 			banned := local.isBanned(remote.nodeID)
 			storeBanned := store.IsBanned(remote.nodeID, time.Now())
-			if persistent && (banned || storeBanned) {
-				t.Fatalf("a configured persistent peer must not be banned on handshake evidence (memory=%v peerstore=%v)", banned, storeBanned)
+			if banned || storeBanned {
+				t.Fatalf("a refused handshake held something against the node that signed it (memory=%v peerstore=%v)", banned, storeBanned)
 			}
-			if !persistent && (!banned || !storeBanned) {
-				t.Fatalf("a node that signed a handshake for another chain is banned (memory=%v peerstore=%v)", banned, storeBanned)
+			if _, ok := store.ByNodeID(remote.nodeID); ok {
+				t.Fatalf("a refused handshake left an entry in the peerstore")
 			}
 		})
 	}

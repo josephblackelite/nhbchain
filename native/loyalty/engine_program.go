@@ -144,6 +144,15 @@ type paymasterConsentGate interface {
 	LoyaltyPaymasterAssigned(id BusinessID, paymaster [20]byte) (bool, error)
 }
 
+// programSelfTransferGate is implemented by a program state that carries the rule
+// that a transfer from an address to itself earns no program reward (PL-EXT-61), as
+// the base reward has always refused it. LoyaltyProgramSelfTransferRefused reports
+// whether the rule is active for the block being executed. A state that does not
+// implement it behaves as it always did.
+type programSelfTransferGate interface {
+	LoyaltyProgramSelfTransferRefused() bool
+}
+
 // ApplyProgramReward evaluates and applies a loyalty program reward when a
 // matching program and funded paymaster are available.
 func (e *Engine) ApplyProgramReward(st ProgramRewardState, ctx *ProgramRewardContext) string {
@@ -164,6 +173,16 @@ func (e *Engine) ApplyProgramReward(st ProgramRewardState, ctx *ProgramRewardCon
 	if len(fromAddr) != 20 {
 		emitProgramSkip(st, ctx, nil, nil, "invalid_from_address", map[string]string{"length": strconv.Itoa(len(fromAddr))})
 		return "invalid_from_address"
+	}
+	// PL-EXT-61: once the rule is active a transfer from an address to itself earns
+	// nothing, as in the base reward (engine_base.go, reason self_transfer). Before it
+	// a merchant could send NHB to itself over and over and collect the program
+	// reward from its business's paymaster, bounded only by the paymaster's balance
+	// and the program's own caps.
+	if gate, ok := st.(programSelfTransferGate); ok && gate.LoyaltyProgramSelfTransferRefused() &&
+		len(baseCtx.To) == len(fromAddr) && string(baseCtx.To) == string(fromAddr) {
+		emitProgramSkip(st, ctx, nil, nil, "self_transfer", nil)
+		return "self_transfer"
 	}
 	timestamp := uint64(baseCtx.Timestamp.UTC().Unix())
 

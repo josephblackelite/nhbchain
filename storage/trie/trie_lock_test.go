@@ -13,7 +13,7 @@ import (
 	"nhbchain/storage"
 )
 
-// ledger PL-EXT-113 (bug-bounty report of Juan Alfonsus, 2026-11-27): the node
+// ledger PL-EXT-113 (a bug-bounty report, 2026-11-27): the node
 // reads accounts under a read lock that lets many readers in at once, and a Get on
 // the go-ethereum trie writes the trie's cached root while it reads it, so two
 // readers raced on that field. The wrapper's methods now go through one lock.

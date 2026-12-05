@@ -82,6 +82,8 @@ func TestClassifyProposalErrorDispositions(t *testing.T) {
 		{"self liquidation", lending.ErrSelfLiquidation, proposalDispositionPrune},
 		// PRUNE, added with the POS branch: a pure function of the payload.
 		{"pos invalid authorization id", ErrPOSInvalidAuthorizationID, proposalDispositionPrune},
+		// PRUNE: the first authorization written with a reference owns it for good.
+		{"pos intent reference in use", ErrPOSIntentRefInUse, proposalDispositionPrune},
 		// PRUNE: a registry transaction that is invalid on its own bytes, or
 		// whose nonce is not above its authority's last (the nonce only grows).
 		{"pos registry invalid payload", ErrPOSRegistryInvalidPayload, proposalDispositionPrune},

@@ -61,8 +61,10 @@ func TestHandshakeRejectsMismatchedGenesis(t *testing.T) {
 	if err := local.verifyHandshake(packet); err == nil || !strings.Contains(err.Error(), "genesis hash mismatch") {
 		t.Fatalf("expected genesis hash mismatch, got %v", err)
 	}
-	if !local.isBanned(normalizeHex(packet.NodeID)) {
-		t.Fatalf("expected peer to be banned after genesis mismatch")
+	// Nothing is held against the node ID: the hello is signed for another network
+	// and can be replayed by anyone who has seen it (ledger PL-EXT-84 item d).
+	if local.isBanned(normalizeHex(packet.NodeID)) {
+		t.Fatalf("a handshake for another genesis must not ban the node that signed it")
 	}
 }
 
@@ -83,8 +85,8 @@ func TestHandshakeRejectsMismatchedChain(t *testing.T) {
 	if err := local.verifyHandshake(packet); err == nil || !strings.Contains(err.Error(), "chain ID mismatch") {
 		t.Fatalf("expected chain ID mismatch, got %v", err)
 	}
-	if !local.isBanned(normalizeHex(packet.NodeID)) {
-		t.Fatalf("expected peer to be banned after chain mismatch")
+	if local.isBanned(normalizeHex(packet.NodeID)) {
+		t.Fatalf("a handshake for another chain must not ban the node that signed it")
 	}
 }
 
@@ -236,7 +238,7 @@ func TestHandshakeNonceReplayAfterWindow(t *testing.T) {
 	}
 }
 
-func TestHandshakeViolationPersistsToPeerstore(t *testing.T) {
+func TestHandshakeForAnotherGenesisLeavesNothingInThePeerstore(t *testing.T) {
 	handler := noopHandler{}
 	localGenesis := bytes.Repeat([]byte{0xAA}, 32)
 	remoteGenesis := bytes.Repeat([]byte{0xBB}, 32)
@@ -257,21 +259,16 @@ func TestHandshakeViolationPersistsToPeerstore(t *testing.T) {
 		t.Fatalf("expected verification to fail")
 	}
 	normalized := normalizeHex(packet.NodeID)
-	entry, ok := store.ByNodeID(normalized)
-	if !ok {
-		t.Fatalf("expected peerstore entry to be created")
+	// The hello was signed by the node it names, for another network. Nothing is
+	// recorded for it: no entry, no violation, no ban (ledger PL-EXT-84 item d).
+	if entry, ok := store.ByNodeID(normalized); ok {
+		t.Fatalf("a refused handshake left a peerstore entry: %+v", entry)
 	}
-	if entry.Violations != 1 {
-		t.Fatalf("expected violation count 1 got %d", entry.Violations)
+	if store.IsBanned(normalized, fakeNow.Add(500*time.Millisecond)) {
+		t.Fatalf("a refused handshake for another genesis banned the node in the peerstore")
 	}
-	if entry.Score != clampScore(-violationScorePenalty) {
-		t.Fatalf("expected score penalty applied got %v", entry.Score)
-	}
-	if !entry.LastViolation.Equal(fakeNow) {
-		t.Fatalf("expected last violation timestamp recorded")
-	}
-	if !store.IsBanned(normalized, fakeNow.Add(500*time.Millisecond)) {
-		t.Fatalf("expected peerstore ban to be recorded")
+	if local.isBanned(normalized) {
+		t.Fatalf("a refused handshake for another genesis banned the node in memory")
 	}
 }
 

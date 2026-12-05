@@ -329,6 +329,16 @@ func (sp *StateProcessor) applySwapMarkReconciledTransaction(tx *types.Transacti
 	if err != nil {
 		return err
 	}
+	// PL-EXT-75: the signed digest joins the ids with a comma and no length prefix, so a
+	// signature over [A, B] is also one over the single id "A,B". From the height an id with
+	// a comma cannot be named in a batch, which removes the ambiguity.
+	if ruleActiveAt(sp.validatorRules.SwapReconcileIDNoCommaActivationHeight, sp.blockHeight()) {
+		for _, id := range providerTxIDs {
+			if strings.Contains(id, ",") {
+				return fmt.Errorf("%w: providerTxId must not contain a comma", ErrSwapAdminInvalidPayload)
+			}
+		}
+	}
 	manager := nhbstate.NewManager(sp.Trie)
 	if _, err := recoverSwapAdminSigner(manager, SwapMarkReconciledSigningHash(providerTxIDs), signature); err != nil {
 		return err

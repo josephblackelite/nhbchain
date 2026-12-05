@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
 	"time"
@@ -62,6 +63,57 @@ func (n *Node) admissionPrecheck(tx *types.Transaction, sender []byte) error {
 		if balanceBelow(account.BalanceZNHB, tx.Value) {
 			return fmt.Errorf("%w: znhb transfer: insufficient balance", ErrInvalidTransaction)
 		}
+	}
+	return nil
+}
+
+// declaredFee is the fee a transaction declares: its gas price times its gas limit, a missing price counting as
+// zero. It is what the replace-by-fee rule compares.
+func declaredFee(tx *types.Transaction) *big.Int {
+	if tx == nil || tx.GasPrice == nil {
+		return big.NewInt(0)
+	}
+	return new(big.Int).Mul(tx.GasPrice, new(big.Int).SetUint64(tx.GasLimit))
+}
+
+// admissionConflictError refuses, without copying the state, a signed native transaction that the mempool's own
+// replace-by-fee rule (addTransaction) is certain to refuse: one that repeats a transaction this node already holds
+// (same hash, same sender), or that holds the same sender and nonce as a held transaction with a fee that is not
+// higher (ledger PL-EXT-85, claim 1: every admission copies the state and simulates under the exclusive state lock,
+// and a replace-by-fee loop repeats it).
+//
+// Before this the rule ran AFTER the simulation, so each repetition cost a state copy and an execution with the
+// state lock held, and how long that takes grows with the size of the state the node keeps in memory. An exact
+// duplicate costs the peer that sends it nothing (it is dropped quietly since PL-EXT-141, so that two honest
+// validators that both hear a transaction do not end the link), so one signed transaction could be sent again and
+// again.
+//
+// The decision is the one addTransaction takes: the first held transaction with the same sender and nonce decides,
+// and a higher declared fee is left to the simulation, as before (a replacement that could not execute is still
+// refused there). The answers are the same errors, so a caller and the gossip path see no difference except that no
+// state was copied. Admission only: no block, no consensus rule and no state root changes.
+func (n *Node) admissionConflictError(tx *types.Transaction, sender []byte) error {
+	if n == nil || tx == nil || tx.Type == 0 || !types.RequiresSignature(tx.Type) || len(sender) == 0 {
+		return nil
+	}
+	newKey, keyErr := transactionKey(tx)
+	n.mempoolMu.Lock()
+	defer n.mempoolMu.Unlock()
+	for _, existing := range n.mempool {
+		if existing == nil || existing.Type == 0 || !types.RequiresSignature(existing.Type) || existing.Nonce != tx.Nonce {
+			continue
+		}
+		existingSender, err := existing.From()
+		if err != nil || !bytes.Equal(existingSender, sender) {
+			continue
+		}
+		if existingKey, existingErr := transactionKey(existing); keyErr == nil && existingErr == nil && existingKey == newKey {
+			return fmt.Errorf("%w: %w: transaction with nonce %d already exists and fee is not higher", ErrInvalidTransaction, errDuplicateTransaction, tx.Nonce)
+		}
+		if declaredFee(tx).Cmp(declaredFee(existing)) <= 0 {
+			return fmt.Errorf("%w: transaction with nonce %d already exists and fee is not higher", ErrInvalidTransaction, tx.Nonce)
+		}
+		return nil // a higher fee: the simulation decides, as before
 	}
 	return nil
 }

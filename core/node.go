@@ -2572,6 +2572,18 @@ func (n *Node) StartConsensus() {
 func (n *Node) ProcessNetworkMessage(msg *p2p.Message) error {
 	switch msg.Type {
 	case p2p.MsgTypeTx:
+		// A number of more than types.MaxDecimalDigits digits is refused BEFORE the
+		// standard decoder sees it: the decoder reads a decimal number in time
+		// quadratic in its length, so one message at the frame limit cost about a
+		// second of a core, ahead of every validation rule (ledger PL-EXT-85,
+		// claim 2). It is this node's own limit, not a rule the network shares: the
+		// transaction is dropped and the relaying peer, which may be an honest node
+		// of an older build that admitted it, is left alone (as for the byte limit
+		// below). The decoding of blocks is not touched: that is a consensus path.
+		if err := types.CheckJSONNumbers(msg.Payload); err != nil {
+			slog.Debug("gossiped transaction with an oversized number dropped", slog.String("reason", err.Error()))
+			return nil
+		}
 		tx := new(types.Transaction)
 		if err := json.Unmarshal(msg.Payload, tx); err != nil {
 			return err
@@ -2961,19 +2973,7 @@ func (n *Node) addTransaction(tx *types.Transaction, broadcast bool) error {
 							return fmt.Errorf("%w: %w: transaction with nonce %d already exists and fee is not higher", ErrInvalidTransaction, errDuplicateTransaction, nonce)
 						}
 					}
-					var existingFee, newFee *big.Int
-					if existing.GasPrice != nil {
-						existingFee = new(big.Int).Mul(existing.GasPrice, new(big.Int).SetUint64(existing.GasLimit))
-					} else {
-						existingFee = big.NewInt(0)
-					}
-					if tx.GasPrice != nil {
-						newFee = new(big.Int).Mul(tx.GasPrice, new(big.Int).SetUint64(tx.GasLimit))
-					} else {
-						newFee = big.NewInt(0)
-					}
-
-					if newFee.Cmp(existingFee) > 0 {
+					if declaredFee(tx).Cmp(declaredFee(existing)) > 0 {
 						// The swap is not exempt from the byte limits: it may
 						// only grow the pool as far as a new transaction could.
 						if err := n.replacementWithinLimitsLocked(existing, senderKey, txSize, snapshot.Mempool.MaxBytes); err != nil {
@@ -2984,6 +2984,15 @@ func (n *Node) addTransaction(tx *types.Transaction, broadcast bool) error {
 						if replacedKey, replacedErr := transactionKey(existing); replacedErr == nil {
 							delete(n.proposedTxs, replacedKey)
 							n.poison.forget(replacedKey)
+							// Nothing else will ever release this key from the two maps
+							// below: a key is released when its transaction is committed,
+							// dropped or evicted, and a replaced one is none of those, so
+							// one entry stayed behind for every replacement (ledger
+							// PL-EXT-85, claim 3). Only the key's own records go: the
+							// sender's nonce stays recorded, because the replacement
+							// holds the same nonce and releases it when it leaves.
+							delete(n.pendingNonces, replacedKey)
+							delete(n.posArrival, replacedKey)
 						}
 						n.mempool[i] = tx
 						if key, keyErr := transactionKey(tx); keyErr == nil {
@@ -3121,11 +3130,15 @@ func (n *Node) addTransaction(tx *types.Transaction, broadcast bool) error {
 	n.gossipTransactionLocked(tx, broadcast)
 	if mempool.IsPOSLaneEligible(tx) {
 		if hash, err := tx.Hash(); err == nil {
+			txType, value, recipient := posFinalityTxFields(tx)
 			n.publishPOSFinality(POSFinalityUpdate{
 				IntentRef: append([]byte(nil), tx.IntentRef...),
 				TxHash:    append([]byte(nil), hash...),
 				Status:    POSFinalityStatusPending,
 				Timestamp: n.currentTime().Unix(),
+				TxType:    txType,
+				Value:     value,
+				Recipient: recipient,
 			})
 		}
 	}
@@ -3245,6 +3258,13 @@ func (n *Node) validateTransaction(tx *types.Transaction) error {
 	// PL-EXT-91: what one account read can refuse is refused before the state is copied.
 	if admissionSender != nil {
 		if err := n.admissionPrecheck(tx, admissionSender); err != nil {
+			return err
+		}
+	}
+	// PL-EXT-85 (1): a transaction that only repeats, or under-bids, one this node already holds is
+	// refused by the mempool's own replace-by-fee rule, before the state is copied.
+	if admissionSender != nil {
+		if err := n.admissionConflictError(tx, admissionSender); err != nil {
 			return err
 		}
 	}
@@ -3883,6 +3903,8 @@ const (
 //     become valid.
 //   - ErrPOSInvalidAuthorizationID: a capture or void whose authorization id
 //     is not 64 hex characters is decided by the payload alone.
+//   - ErrPOSIntentRefInUse: an authorize whose intent reference the first
+//     authorization of another payer or merchant owns for good.
 //   - ErrBuybackAskTooSmall: an ask below the fixed minimum is decided by its
 //     own amount.
 //   - subscriptions.ErrInvalidPlan: plan terms outside the fixed bounds (a
@@ -4214,6 +4236,11 @@ func classifyProposalError(err error) proposalTxDisposition {
 		// it can never become valid. See ErrPOSInvalidAuthorizationID
 		// (core/state_pos.go).
 		errors.Is(err, ErrPOSInvalidAuthorizationID),
+		// An authorize that reuses an intent reference the authorization of another
+		// payer or merchant already wrote: the first one owns the reference for good
+		// (PL-EXT-69), so the refusal never turns into an acceptance. See
+		// ErrPOSIntentRefInUse (core/state_pos.go).
+		errors.Is(err, ErrPOSIntentRefInUse),
 		// A registry transaction that does not decode, names no registry
 		// message, claims an authority other than its signer, or breaks a
 		// rule of the request itself (a zero nonce, a missing id) is decided
@@ -9961,7 +9988,11 @@ func (n *Node) SimulateTx(txBytes []byte) (*SimulationResult, error) {
 	}
 	stateCopy.events = nil
 	stateCopy.SetQuotaConfig(n.moduleQuotaSnapshot())
-	blockHeight := n.chain.GetHeight()
+	// PL-EXT-156: a simulated transaction lands in the NEXT block, so the simulation begins at that block's height,
+	// as the block builder and the admission check do. At the tip's height a rule that starts with the next block
+	// (the ZNHB curve scale, any activation height) was not yet applied, and the receipt and the fee quote built
+	// from this read described the block before the one the transaction would be in. No block is judged by it.
+	blockHeight := n.nextBlockHeight()
 	blockTime := n.currentTime()
 	stateCopy.BeginBlock(blockHeight, blockTime)
 	defer stateCopy.EndBlock()

@@ -28,6 +28,10 @@ const (
 	// unknownPeerID is the client identity of a connection whose remote address
 	// is not an IP address. All such connections share one bucket.
 	unknownPeerID = "unknown-peer"
+	// MinIPv4Prefix is the widest group of IPv4 addresses (a /16) one bucket may
+	// stand for. A wider setting is refused: it would put a large share of the
+	// internet in one bucket.
+	MinIPv4Prefix = 16
 )
 
 type RateLimit struct {
@@ -50,6 +54,9 @@ type RateLimiter struct {
 	maxBuckets  int
 	idleTimeout time.Duration
 	clockNow    func() time.Time
+	// ipv4Bits is how many leading bits of an IPv4 client address name the
+	// client: 32 is the exact address, 24 is its /24.
+	ipv4Bits int
 
 	mu       sync.Mutex
 	visitors map[string]*list.Element
@@ -85,6 +92,21 @@ func WithIdleTimeout(d time.Duration) RateLimiterOption {
 	return func(r *RateLimiter) {
 		if d > 0 {
 			r.idleTimeout = d
+		}
+	}
+}
+
+// WithIPv4Prefix sets how many leading bits of an IPv4 client address name the
+// client, so that all the addresses of one network share one bucket (PL-EXT-64).
+// Whoever rents a /24 can send from any of its 256 addresses; limited by exact
+// address that actor would hold 256 times the allowance of one address, with no
+// header forged. An IPv6 address already stands for its /64. A value below
+// MinIPv4Prefix or above 32 is ignored and the previous setting is kept; the
+// limiter's own default is 32, the exact address.
+func WithIPv4Prefix(bits int) RateLimiterOption {
+	return func(r *RateLimiter) {
+		if bits >= MinIPv4Prefix && bits <= 32 {
+			r.ipv4Bits = bits
 		}
 	}
 }
@@ -132,6 +154,7 @@ func NewRateLimiter(limits map[string]RateLimit, logger *log.Logger, opts ...Rat
 		maxBuckets:  defaultMaxBuckets,
 		idleTimeout: defaultIdleTimeout,
 		clockNow:    time.Now,
+		ipv4Bits:    32,
 		visitors:    make(map[string]*list.Element),
 		order:       list.New(),
 	}
@@ -237,8 +260,9 @@ func (r *RateLimiter) tokensFor(limit RateLimit, req *http.Request) int {
 
 // clientID names the caller a request is limited as. The limiter runs before
 // authentication, so nothing the caller writes may choose its own identity: it
-// is the address the connection came from (an IPv6 address stands for its /64),
-// or, when that peer is a listed proxy, the client address the proxy relayed.
+// is the address the connection came from (an IPv6 address stands for its /64
+// and an IPv4 address for the prefix set with WithIPv4Prefix), or, when that
+// peer is a listed proxy, the client address the proxy relayed.
 func (r *RateLimiter) clientID(req *http.Request) string {
 	peer, ok := parseClientAddr(req.RemoteAddr)
 	if !ok {
@@ -250,7 +274,7 @@ func (r *RateLimiter) clientID(req *http.Request) string {
 			client = forwarded
 		}
 	}
-	return addrKey(client)
+	return r.addrKey(client)
 }
 
 func (r *RateLimiter) isTrustedProxy(addr netip.Addr) bool {
@@ -327,10 +351,15 @@ func parseClientAddr(value string) (netip.Addr, bool) {
 
 // addrKey is the key a client address is limited under. Whoever holds an IPv6
 // network holds at least a /64 of addresses and can send from a different one
-// each time, so an IPv6 address stands for its /64.
-func addrKey(addr netip.Addr) string {
+// each time, so an IPv6 address stands for its /64. An IPv4 address stands for
+// its network of ipv4Bits bits (the exact address when that is 32), for the same
+// reason: whoever holds a /24 can send from any address in it.
+func (r *RateLimiter) addrKey(addr netip.Addr) string {
 	if addr.Is4() {
-		return addr.String()
+		if r.ipv4Bits >= 32 {
+			return addr.String()
+		}
+		return netip.PrefixFrom(addr, r.ipv4Bits).Masked().String()
 	}
 	return netip.PrefixFrom(addr, 64).Masked().String()
 }

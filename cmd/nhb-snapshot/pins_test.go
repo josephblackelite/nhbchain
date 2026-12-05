@@ -290,6 +290,90 @@ func TestConfigWithADriftedValueIsRefused(t *testing.T) {
 			},
 			"LendingPoolIDMaxLength",
 		},
+		"staker pool target filter switched off": {
+			func(s string) string {
+				return strings.Replace(s, "StakerPoolTargetFilterActivationHeight = 3422000", "StakerPoolTargetFilterActivationHeight = 0", 1)
+			},
+			"StakerPoolTargetFilterActivationHeight",
+		},
+		"staker pool target filter at another height": {
+			func(s string) string {
+				return strings.Replace(s, "StakerPoolTargetFilterActivationHeight = 3422000", "StakerPoolTargetFilterActivationHeight = 3422001", 1)
+			},
+			"StakerPoolTargetFilterActivationHeight",
+		},
+		"point-of-sale intent reference owner check switched off": {
+			func(s string) string {
+				return strings.Replace(s, "POSIntentRefOwnerActivationHeight = 3422000", "POSIntentRefOwnerActivationHeight = 0", 1)
+			},
+			"POSIntentRefOwnerActivationHeight",
+		},
+		"point-of-sale intent reference owner check at another height": {
+			func(s string) string {
+				return strings.Replace(s, "POSIntentRefOwnerActivationHeight = 3422000", "POSIntentRefOwnerActivationHeight = 3422001", 1)
+			},
+			"POSIntentRefOwnerActivationHeight",
+		},
+		"loyalty reward on a transfer to oneself switched off": {
+			func(s string) string {
+				return strings.Replace(s, "LoyaltyProgramSelfTransferActivationHeight = 3422000", "LoyaltyProgramSelfTransferActivationHeight = 0", 1)
+			},
+			"LoyaltyProgramSelfTransferActivationHeight",
+		},
+		"loyalty reward on a transfer to oneself at another height": {
+			func(s string) string {
+				return strings.Replace(s, "LoyaltyProgramSelfTransferActivationHeight = 3422000", "LoyaltyProgramSelfTransferActivationHeight = 3422001", 1)
+			},
+			"LoyaltyProgramSelfTransferActivationHeight",
+		},
+		"sponsor caps on the real fee switched off": {
+			func(s string) string {
+				return strings.Replace(s, "PaymasterCapsOnRealFeeActivationHeight = 3422000", "PaymasterCapsOnRealFeeActivationHeight = 0", 1)
+			},
+			"PaymasterCapsOnRealFeeActivationHeight",
+		},
+		"sponsor caps on the real fee at another height": {
+			func(s string) string {
+				return strings.Replace(s, "PaymasterCapsOnRealFeeActivationHeight = 3422000", "PaymasterCapsOnRealFeeActivationHeight = 3422001", 1)
+			},
+			"PaymasterCapsOnRealFeeActivationHeight",
+		},
+		"swap reconcile id without a comma switched off": {
+			func(s string) string {
+				return strings.Replace(s, "SwapReconcileIDNoCommaActivationHeight = 3422000", "SwapReconcileIDNoCommaActivationHeight = 0", 1)
+			},
+			"SwapReconcileIDNoCommaActivationHeight",
+		},
+		"swap reconcile id without a comma at another height": {
+			func(s string) string {
+				return strings.Replace(s, "SwapReconcileIDNoCommaActivationHeight = 3422000", "SwapReconcileIDNoCommaActivationHeight = 3422001", 1)
+			},
+			"SwapReconcileIDNoCommaActivationHeight",
+		},
+		"username table written on change switched off": {
+			func(s string) string {
+				return strings.Replace(s, "UsernameIndexWriteOnChangeActivationHeight = 3422000", "UsernameIndexWriteOnChangeActivationHeight = 0", 1)
+			},
+			"UsernameIndexWriteOnChangeActivationHeight",
+		},
+		"username table written on change at another height": {
+			func(s string) string {
+				return strings.Replace(s, "UsernameIndexWriteOnChangeActivationHeight = 3422000", "UsernameIndexWriteOnChangeActivationHeight = 3422001", 1)
+			},
+			"UsernameIndexWriteOnChangeActivationHeight",
+		},
+		"heartbeat block bounds switched off": {
+			func(s string) string {
+				return strings.Replace(s, "HeartbeatBlockBoundsActivationHeight = 3422000", "HeartbeatBlockBoundsActivationHeight = 0", 1)
+			},
+			"HeartbeatBlockBoundsActivationHeight",
+		},
+		"heartbeat block bounds at another height": {
+			func(s string) string {
+				return strings.Replace(s, "HeartbeatBlockBoundsActivationHeight = 3422000", "HeartbeatBlockBoundsActivationHeight = 3422001", 1)
+			},
+			"HeartbeatBlockBoundsActivationHeight",
+		},
 		"lending reference-price guards switched off": {
 			func(s string) string {
 				return strings.Replace(s, "LendingRefPriceGuardsActivationHeight = 3338000", "LendingRefPriceGuardsActivationHeight = 0", 1)

@@ -59,6 +59,26 @@ func (sp *StateProcessor) applyPOSAuthorize(tx *types.Transaction) error {
 	copy(payer[:], payerDecoded.Bytes())
 	copy(merchant[:], merchantDecoded.Bytes())
 
+	// From POSIntentRefOwnerActivationHeight (PL-EXT-69) the first authorization written
+	// with a reference owns it: one from another payer or to another merchant that reuses
+	// the reference is refused, before anything is locked. The same pair may reuse it (a
+	// retry after a void or an expiry); the index then points at the newer record of that
+	// pair, as it always did. The check is a read of the index the lifecycle itself writes,
+	// so every node reaches the same answer.
+	if ref := msg.GetIntentRef(); len(ref) > 0 && ruleActiveAt(sp.validatorRules.POSIntentRefOwnerActivationHeight, sp.blockHeight()) {
+		owner, err := lifecycle.FindByIntentRef(ref)
+		switch {
+		case err == nil:
+			if owner.Payer != payer || owner.Merchant != merchant {
+				return ErrPOSIntentRefInUse
+			}
+		case pos.IsNotFound(err):
+			// Nothing has used the reference yet.
+		default:
+			return err
+		}
+	}
+
 	if _, err := lifecycle.Authorize(payer, merchant, amount, msg.GetExpiry(), msg.GetIntentRef()); err != nil {
 		return err
 	}
@@ -74,6 +94,12 @@ func (sp *StateProcessor) applyPOSAuthorize(tx *types.Transaction) error {
 	// any normal wallet would compute next.
 	return sp.incrementNativeAccountNonce(signer)
 }
+
+// ErrPOSIntentRefInUse marks an authorize whose intent reference was already written by
+// an authorization of another payer or another merchant, once POSIntentRefOwnerActivationHeight
+// has passed (PL-EXT-69). The first authorization written with a reference keeps it for
+// good, so the refusal can never turn into an acceptance and the block builder prunes it.
+var ErrPOSIntentRefInUse = errors.New("pos: intent reference already used by another payer or merchant")
 
 // ErrPOSInvalidAuthorizationID marks a capture or void whose authorization id
 // is not a 32-byte hex string. It is a pure function of the transaction's own

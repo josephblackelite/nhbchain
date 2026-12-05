@@ -116,8 +116,9 @@ func (sp *StateProcessor) settleSubscriptionsDueOnDay(manager *nhbstate.Manager,
 	// whole: only the entries read above and handled are removed, and the ones a
 	// charge added stay for a later pass, which charges them once they are due.
 	handled := make([]subscriptions.SubscriptionID, 0, len(due))
+	schedule := newSubscriptionDueScheduler(manager, sp.subscriptionDueDirect)
 	for _, subID := range due {
-		done, err := sp.settleOneSubscriptionCharge(manager, registry, cfg, subID, now)
+		done, err := sp.settleOneSubscriptionCharge(registry, schedule, cfg, subID, now)
 		if err != nil {
 			return err
 		}
@@ -125,14 +126,68 @@ func (sp *StateProcessor) settleSubscriptionsDueOnDay(manager *nhbstate.Manager,
 			handled = append(handled, subID)
 		}
 	}
+	// Every charge the pass scheduled is written before the entries it handled are
+	// removed, so the day being settled holds both at that moment, as it always did,
+	// and the next day's pass, in a catch-up, reads the lists complete.
+	if err := schedule.flush(); err != nil {
+		return err
+	}
 	return manager.SubscriptionsRemoveDue(day, handled)
+}
+
+// subscriptionDueScheduler is where a settlement pass writes the charges it
+// schedules. It holds them until flush and then writes each day's list once, so a
+// pass that re-schedules a thousand charges onto one day reads and rewrites that
+// list once instead of a thousand times: the pass was quadratic in the number of
+// entries due, took seconds and gigabytes at a few thousand, and runs in the block
+// lifecycle, outside the proposal budget (ledger PL-R5T-28). The list a day ends
+// with is exactly the one the entry-by-entry writes left: what was there, then
+// the new entries in the order they were scheduled. With direct set it writes each
+// entry at once, the way the pass always did; only the test that compares the two
+// sets it.
+type subscriptionDueScheduler struct {
+	manager *nhbstate.Manager
+	direct  bool
+	days    []uint64
+	pending map[uint64][]subscriptions.SubscriptionID
+}
+
+func newSubscriptionDueScheduler(manager *nhbstate.Manager, direct bool) *subscriptionDueScheduler {
+	return &subscriptionDueScheduler{manager: manager, direct: direct}
+}
+
+// schedule adds the subscription with the given id to the due list of day.
+func (s *subscriptionDueScheduler) schedule(day uint64, id subscriptions.SubscriptionID) error {
+	if s.direct {
+		return s.manager.SubscriptionsAppendDue(day, id)
+	}
+	if s.pending == nil {
+		s.pending = make(map[uint64][]subscriptions.SubscriptionID)
+	}
+	if _, seen := s.pending[day]; !seen {
+		s.days = append(s.days, day)
+	}
+	s.pending[day] = append(s.pending[day], id)
+	return nil
+}
+
+// flush writes every day's held entries, one write per day, and empties the scheduler.
+func (s *subscriptionDueScheduler) flush() error {
+	for _, day := range s.days {
+		if err := s.manager.SubscriptionsAppendDueMany(day, s.pending[day]); err != nil {
+			return err
+		}
+	}
+	s.days = s.days[:0]
+	s.pending = nil
+	return nil
 }
 
 // settleOneSubscriptionCharge charges one due-list entry. It reports whether
 // the entry is finished with -- charged, failed, or dropped because its
 // subscription is gone or terminal -- and false when the entry is not due yet
 // and has to stay in its bucket.
-func (sp *StateProcessor) settleOneSubscriptionCharge(manager *nhbstate.Manager, registry *subscriptions.Registry, cfg subscriptions.Config, subID subscriptions.SubscriptionID, now uint64) (bool, error) {
+func (sp *StateProcessor) settleOneSubscriptionCharge(registry *subscriptions.Registry, schedule *subscriptionDueScheduler, cfg subscriptions.Config, subID subscriptions.SubscriptionID, now uint64) (bool, error) {
 	sub, ok := registry.GetSubscription(subID)
 	if !ok {
 		// Nothing to do -- not an error.
@@ -170,12 +225,12 @@ func (sp *StateProcessor) settleOneSubscriptionCharge(manager *nhbstate.Manager,
 	decision := subscriptions.DecideCharge(sub, cfg, balance, now)
 
 	if decision.Success {
-		return true, sp.applySuccessfulSubscriptionCharge(manager, registry, sub, decision, payerAcc, balance, cfg, attemptNumber, now)
+		return true, sp.applySuccessfulSubscriptionCharge(registry, schedule, sub, decision, payerAcc, balance, cfg, attemptNumber, now)
 	}
-	return true, sp.applyFailedSubscriptionCharge(manager, registry, sub, decision, attemptNumber, now)
+	return true, sp.applyFailedSubscriptionCharge(registry, schedule, sub, decision, attemptNumber, now)
 }
 
-func (sp *StateProcessor) applySuccessfulSubscriptionCharge(manager *nhbstate.Manager, registry *subscriptions.Registry, sub *subscriptions.Subscription, decision subscriptions.ChargeDecision, payerAcc *types.Account, payerBalance *big.Int, cfg subscriptions.Config, attemptNumber uint32, now uint64) error {
+func (sp *StateProcessor) applySuccessfulSubscriptionCharge(registry *subscriptions.Registry, schedule *subscriptionDueScheduler, sub *subscriptions.Subscription, decision subscriptions.ChargeDecision, payerAcc *types.Account, payerBalance *big.Int, cfg subscriptions.Config, attemptNumber uint32, now uint64) error {
 	// Payer, merchant and fee treasury are independent roles, and any two of
 	// them can be one address (a plan subscribed to by its own merchant, a
 	// merchant that is also the fee treasury, ...). Every account is persisted
@@ -255,7 +310,7 @@ func (sp *StateProcessor) applySuccessfulSubscriptionCharge(manager *nhbstate.Ma
 	}
 
 	nextDay := decision.NextChargeAt / secondsPerDay
-	if err := manager.SubscriptionsAppendDue(nextDay, sub.ID); err != nil {
+	if err := schedule.schedule(nextDay, sub.ID); err != nil {
 		return err
 	}
 
@@ -274,7 +329,7 @@ func (sp *StateProcessor) applySuccessfulSubscriptionCharge(manager *nhbstate.Ma
 	return nil
 }
 
-func (sp *StateProcessor) applyFailedSubscriptionCharge(manager *nhbstate.Manager, registry *subscriptions.Registry, sub *subscriptions.Subscription, decision subscriptions.ChargeDecision, attemptNumber uint32, now uint64) error {
+func (sp *StateProcessor) applyFailedSubscriptionCharge(registry *subscriptions.Registry, schedule *subscriptionDueScheduler, sub *subscriptions.Subscription, decision subscriptions.ChargeDecision, attemptNumber uint32, now uint64) error {
 	sub.Status = decision.NewStatus
 	sub.FailedAttempts = decision.NewFailedAttempts
 	sub.LastChargeAt = now
@@ -311,7 +366,7 @@ func (sp *StateProcessor) applyFailedSubscriptionCharge(manager *nhbstate.Manage
 		}
 	} else {
 		nextDay := decision.NextChargeAt / secondsPerDay
-		if err := manager.SubscriptionsAppendDue(nextDay, sub.ID); err != nil {
+		if err := schedule.schedule(nextDay, sub.ID); err != nil {
 			return err
 		}
 	}

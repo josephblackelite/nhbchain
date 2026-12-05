@@ -83,6 +83,32 @@ func TestShippedFilesCarryTheValuesOfThePins(t *testing.T) {
 	}
 }
 
+// Every chain rule that has a height is pinned. A rule added to the settings digest (the
+// "chain-rules" class) and left out of pins.go has no value for the join check to enforce, so
+// the release that switches it on at a height would leave a joiner with the rule off, and it
+// would diverge at the first block the rule changes (the case of ledger PL-EXT-151). A rule
+// that is not live yet is pinned at 0. QuorumCertActivationHeight has a pin of its own
+// (liveQuorumCertActivationHeight in pins.go, checked by check-config).
+func TestEveryChainRuleHeightIsPinned(t *testing.T) {
+	pins := shippedPins(t)
+	digest := string(readRepoFile(t, "config/digest.go"))
+	entry := regexp.MustCompile(`"([A-Za-z0-9]+ActivationHeight)":\s+"chain-rules"`)
+	dedicated := map[string]bool{"QuorumCertActivationHeight": true}
+	read := 0
+	for _, m := range entry.FindAllStringSubmatch(digest, -1) {
+		read++
+		if dedicated[m[1]] {
+			continue
+		}
+		if _, ok := pins[m[1]]; !ok {
+			t.Errorf("%s is a chain rule of the settings digest but cmd/nhb-snapshot/pins.go does not pin it (pin it at 0 until it is live)", m[1])
+		}
+	}
+	if read < 40 {
+		t.Fatalf("config/digest.go: only %d chain-rule heights were read; the test no longer reads the file", read)
+	}
+}
+
 // The tokenomics document says from which block, and with which factor, the curve
 // is scaled. If it says so the shipped files must carry exactly those numbers.
 func TestTokenomicsDocumentAndShippedFilesAgreeOnTheCurveScale(t *testing.T) {

@@ -45,11 +45,34 @@ WebSocket text frames are JSON (`finalityUpdatePayload`):
   "status": "finalized",
   "block": "0xdead...",
   "height": 10542,
-  "ts": 1702855012
+  "ts": 1702855012,
+  "txType": 1,
+  "value": "7000",
+  "recipient": "nhb1..."
 }
 ```
 
 `block` and `height` are omitted while pending.
+
+`txType`, `value` and `recipient` say what the transaction that carries the
+`intentRef` is: the transaction type byte (`1` is an NHB transfer, `16` a ZNHB
+transfer, `8` a heartbeat, and so on), the amount as a decimal string (`"0"` is
+stated, not left out) and the recipient as a bech32 address. They are left out
+when the node did not know the transaction. They are on the WebSocket frames
+only: the gRPC `FinalityUpdate` has not been extended.
+
+## A status signal, not proof of payment
+
+An `intentRef` is not reserved for the payment it was made for: any account's
+transaction of any type can carry it, and a `finalized` update is published for
+all of them. Before a merchant releases goods on an update, check that
+`txType` is the transfer type it expects (`1` for NHB, `16` for ZNHB), that
+`recipient` is the merchant's own address and that `value` is at least the
+amount due; for a high-value order also read the transaction from the node
+(`nhb_getTransaction`, given the `txHash`) and the intent
+(`pos_getAuthorizationByIntentRef`, [gateway-pos.md](gateway-pos.md)). A
+`finalized` update with another type, another recipient or a smaller value is
+not the payment.
 
 ## Resuming
 

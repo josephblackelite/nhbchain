@@ -899,7 +899,8 @@ func boundedErrorText(err error) string {
 
 func (e *Engine) HandleProposal(p *SignedProposal) error {
 	if p != nil && p.Proposal != nil && !roundInRange(p.Proposal.Round) {
-		return fmt.Errorf("proposal round %d is outside 0..%d", p.Proposal.Round, maxRound)
+		// Marked (PL-EXT-159): no engine is in a round above the cap or below zero, so no honest proposer sent this.
+		return invalidMessage(fmt.Errorf("proposal round %d is outside 0..%d", p.Proposal.Round, maxRound))
 	}
 	if err := e.verifySignedProposal(p); err != nil {
 		return err
@@ -945,25 +946,28 @@ func (e *Engine) HandleProposal(p *SignedProposal) error {
 
 func (e *Engine) HandleVote(v *SignedVote) error {
 	// Refused before anything is checked, kept or counted: an honest vote is for a
-	// round in range and carries the hash of a header or none.
+	// round in range and carries the hash of a header or none. Each of the four refusals
+	// is marked as an invalid message (PL-EXT-159, a gap in the PL-EXT-142 mark): no
+	// honest validator sends any of them, and a refusal that carried no mark was scored by
+	// the peer layer as a valid message (a point for the sender, its last-seen refreshed).
 	if v != nil && v.Vote != nil {
 		if !roundInRange(v.Vote.Round) {
-			return fmt.Errorf("vote round %d is outside 0..%d", v.Vote.Round, maxRound)
+			return invalidMessage(fmt.Errorf("vote round %d is outside 0..%d", v.Vote.Round, maxRound))
 		}
 		if len(v.Vote.BlockHash) > maxVoteHashLen {
-			return fmt.Errorf("vote block hash is %d bytes, at most %d allowed", len(v.Vote.BlockHash), maxVoteHashLen)
+			return invalidMessage(fmt.Errorf("vote block hash is %d bytes, at most %d allowed", len(v.Vote.BlockHash), maxVoteHashLen))
 		}
 		// Only the two types the engine counts (ledger PL-BC-Q item 2): a vote of any other type used to be kept under a
 		// key of its own and never counted toward either quorum, so it only took room.
 		if v.Vote.Type != Prevote && v.Vote.Type != Precommit {
-			return fmt.Errorf("vote type %d is neither a prevote nor a precommit", v.Vote.Type)
+			return invalidMessage(fmt.Errorf("vote type %d is neither a prevote nor a precommit", v.Vote.Type))
 		}
 		// Only secp256k1 votes enter the tally (sixth outside review, finding 23): the quorum certificate is built from the
 		// secp256k1 votes alone, so an Ed25519 vote counted live could make a block's certificate hold less than two thirds
 		// of the power. No validator signs with another scheme: validator addresses come from staked accounts, which sign
 		// transactions with secp256k1, and createVote only makes secp256k1 votes.
 		if v.Signature != nil && v.Signature.Scheme != SignatureSchemeSecp256k1 {
-			return fmt.Errorf("vote signature scheme %q is not accepted: votes are signed with secp256k1", v.Signature.Scheme)
+			return invalidMessage(fmt.Errorf("vote signature scheme %q is not accepted: votes are signed with secp256k1", v.Signature.Scheme))
 		}
 	}
 	if err := e.verifySignedVote(v); err != nil {

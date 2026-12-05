@@ -192,7 +192,8 @@ type StateProcessor struct {
 	buybackAccrualAddr     crypto.Address
 	subscriptionsConfig    subscriptions.Config
 	hasSubscriptionsConfig bool
-	usernameToAddr         map[string][]byte
+	subscriptionDueDirect  bool              // PL-R5T-28: write each scheduled charge at once, the old way; only the test that compares the two sets it (subscriptions_settlement.go)
+	usernameToAddr         map[string][]byte // shared with the copies of the processor: never changed in place (username_index_write.go)
 	ValidatorSet           map[string]*big.Int
 	EligibleValidators     map[string]*big.Int
 	committedRoot          common.Hash
@@ -417,6 +418,13 @@ type StateProcessor struct {
 	// block (PL-EXT-28, PL-EXT-29 item E-1b). Zero (the default) leaves the
 	// settlement as it was at every height. See SetEpochSettlementFailsafe.
 	epochSettlementFailsafeFromHeight uint64
+
+	// usernameIndexClean is true only while the value the state holds under usernameIndexKey is
+	// known to be exactly what persistUsernameIndex would write for usernameToAddr: it is set by
+	// a write made under the UsernameIndexWriteOnChangeActivationHeight rule, and cleared by
+	// every change of the table and every reset of the trie (see persistUsernameIndexAfterWrite).
+	// A new processor starts with false, so the first write persists as it always did.
+	usernameIndexClean bool
 }
 
 func NewStateProcessor(tr *trie.Trie) (*StateProcessor, error) {
@@ -3030,6 +3038,9 @@ func (sp *StateProcessor) ResetToRoot(root common.Hash) error {
 		return err
 	}
 	sp.committedRoot = root
+	// The state now holds whatever the root holds, which need not be the table this processor
+	// carries (the table is not reloaded): the next write must persist it, as it always did.
+	sp.usernameIndexClean = false
 	return nil
 }
 
@@ -3051,10 +3062,9 @@ func (sp *StateProcessor) Copy() (*StateProcessor, error) {
 	if err != nil {
 		return nil, err
 	}
-	usernameCopy := make(map[string][]byte, len(sp.usernameToAddr))
-	for k, v := range sp.usernameToAddr {
-		usernameCopy[k] = append([]byte(nil), v...)
-	}
+	// The table of usernames is handed to the copy, not copied: the work of a copy must not grow with the number of
+	// names (ledger PL-EXT-85). No code changes a table in place, so the two processors cannot see each other's
+	// changes (see username_index_write.go).
 	validatorCopy := make(map[string]*big.Int, len(sp.ValidatorSet))
 	for k, v := range sp.ValidatorSet {
 		validatorCopy[k] = new(big.Int).Set(v)
@@ -3156,7 +3166,8 @@ func (sp *StateProcessor) Copy() (*StateProcessor, error) {
 		TradeEngine:                sp.TradeEngine,
 		pauses:                     sp.pauses,
 		escrowFeeTreasury:          sp.escrowFeeTreasury,
-		usernameToAddr:             usernameCopy,
+		usernameToAddr:             sp.usernameToAddr,
+		usernameIndexClean:         sp.usernameIndexClean,
 		ValidatorSet:               validatorCopy,
 		EligibleValidators:         eligibleCopy,
 		committedRoot:              sp.committedRoot,
@@ -3204,6 +3215,7 @@ func (sp *StateProcessor) Copy() (*StateProcessor, error) {
 		buybackAccrualAddr:         cloneAddress(sp.buybackAccrualAddr),
 		subscriptionsConfig:        sp.subscriptionsConfig,
 		hasSubscriptionsConfig:     sp.hasSubscriptionsConfig,
+		subscriptionDueDirect:      sp.subscriptionDueDirect,
 		govPolicy:                  cloneGovernancePolicy(sp.govPolicy),
 
 		posSweepSkipActivationHeight:  sp.posSweepSkipActivationHeight,
@@ -4045,6 +4057,8 @@ func (sp *StateProcessor) applyEvmTransaction(tx *types.Transaction) (*Simulatio
 	if err := sp.Trie.Reset(newRoot); err != nil {
 		return nil, fmt.Errorf("trie reset: %w", err)
 	}
+	// A reset of the trie, like ResetToRoot: the next write persists the username table.
+	sp.usernameIndexClean = false
 	if sponsorshipCtx != nil {
 		account, err := sp.getAccount(tx.Paymaster)
 		if err != nil {
@@ -7895,6 +7909,25 @@ func (sp *StateProcessor) applyHeartbeat(tx *types.Transaction, sender []byte, s
 		return fmt.Errorf("heartbeat timestamp %d is more than %d seconds after the block time %d: %w",
 			payload.Timestamp, heartbeatMaxAheadSeconds, sp.blockTimestamp().Unix(), ErrHeartbeatTooSoon)
 	}
+	// From HeartbeatBlockBoundsActivationHeight (PL-EXT-158 and the consensus half of PL-EXT-93) the two
+	// bounds the mempool already holds are held here too, in the block path, before anything is changed.
+	// A timestamp more than a day before the block's own time is refused: the rollover below walks one
+	// day at a time from the account's stored day, and a first heartbeat dated the year 1 stores that
+	// day, so the account's next transaction walked some 740,000 days in every validator, with an event
+	// for each. A device id longer than 256 bytes is refused: it is copied into the event log, which is
+	// bounded by the number of events, not by their size. Both refusals are the same error as the bound
+	// above, a pure function of the payload and the block time, so the mempool prunes the transaction.
+	// A timestamp of 0 was replaced by the block time above and passes.
+	if ruleActiveAt(sp.validatorRules.HeartbeatBlockBoundsActivationHeight, sp.blockHeight()) {
+		if payload.Timestamp < sp.blockTimestamp().Unix()-heartbeatMaxBehindSeconds {
+			return fmt.Errorf("heartbeat timestamp %d is more than %d seconds before the block time %d: %w",
+				payload.Timestamp, heartbeatMaxBehindSeconds, sp.blockTimestamp().Unix(), ErrHeartbeatTooSoon)
+		}
+		if len(payload.DeviceID) > heartbeatDeviceIDMaxBytes {
+			return fmt.Errorf("heartbeat device id is %d bytes, over the %d byte limit: %w",
+				len(payload.DeviceID), heartbeatDeviceIDMaxBytes, ErrHeartbeatTooSoon)
+		}
+	}
 	now := time.Unix(payload.Timestamp, 0).UTC()
 
 	updates := sp.rolloverEngagement(senderAccount, now)
@@ -8342,12 +8375,12 @@ func (sp *StateProcessor) setAccount(addr []byte, account *types.Account) error 
 	}
 
 	if prevUsername != "" && prevUsername != account.Username {
-		delete(sp.usernameToAddr, prevUsername)
+		sp.deleteUsernameMapping(prevUsername)
 	}
 	if account.Username != "" {
-		sp.usernameToAddr[account.Username] = append([]byte(nil), addr...)
+		sp.setUsernameMapping(account.Username, addr)
 	}
-	if err := sp.persistUsernameIndex(); err != nil {
+	if err := sp.persistUsernameIndexAfterWrite(); err != nil {
 		return err
 	}
 
@@ -8825,7 +8858,7 @@ func (sp *StateProcessor) migrateLegacyAccount(addr []byte, legacy *types.Accoun
 	}
 
 	if legacy.Username != "" {
-		sp.usernameToAddr[legacy.Username] = append([]byte(nil), addr...)
+		sp.setUsernameMapping(legacy.Username, addr)
 		if err := sp.persistUsernameIndex(); err != nil {
 			return nil, err
 		}
@@ -9002,13 +9035,16 @@ func (sp *StateProcessor) loadUsernameIndex() error {
 	if err := rlp.DecodeBytes(data, &entries); err != nil {
 		return err
 	}
-	sp.usernameToAddr = make(map[string][]byte, len(entries))
+	// The table is built apart and handed over whole: the map the processor holds may be held by a copy too.
+	table := make(map[string][]byte, len(entries))
 	for _, entry := range entries {
 		if entry.Username == "" {
 			continue
 		}
-		sp.usernameToAddr[entry.Username] = append([]byte(nil), entry.Address...)
+		table[entry.Username] = append([]byte(nil), entry.Address...)
 	}
+	sp.usernameToAddr = table
+	sp.usernameIndexClean = false
 	return nil
 }
 
@@ -9141,6 +9177,13 @@ func (s loyaltyRewardState) LoyaltyPaymasterConsentRequired() bool {
 
 func (s loyaltyRewardState) LoyaltyPaymasterAssigned(id loyalty.BusinessID, paymaster [20]byte) (bool, error) {
 	return s.StateProcessor.loyaltyRegistry().PaymasterAssignmentRecorded(id, paymaster)
+}
+
+// LoyaltyProgramSelfTransferRefused carries LoyaltyProgramSelfTransferActivationHeight
+// (PL-EXT-61) to native/loyalty's program reward: from the height a transfer from an
+// address to itself earns no program reward.
+func (s loyaltyRewardState) LoyaltyProgramSelfTransferRefused() bool {
+	return ruleActiveAt(s.StateProcessor.validatorRules.LoyaltyProgramSelfTransferActivationHeight, s.StateProcessor.blockHeight())
 }
 
 func (s loyaltyRewardState) PutAccount(addr []byte, account *types.Account) error {

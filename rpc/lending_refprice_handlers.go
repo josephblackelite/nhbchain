@@ -3,9 +3,10 @@ package rpc
 import (
 	"encoding/hex"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"strings"
+
+	"nhbchain/core/types"
 )
 
 // handleLendingGetRefPriceStatus is a public read: reports the most
@@ -48,12 +49,12 @@ func (s *Server) handleLendingSubmitRefPrice(w http.ResponseWriter, _ *http.Requ
 		return
 	}
 
-	rateNum, ok := new(big.Int).SetString(strings.TrimSpace(params.RateNum), 10)
+	rateNum, ok := types.ParseDecimal(strings.TrimSpace(params.RateNum))
 	if !ok || rateNum.Sign() <= 0 {
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "rateNum must be a positive decimal integer", nil)
 		return
 	}
-	rateDenom, ok := new(big.Int).SetString(strings.TrimSpace(params.RateDenom), 10)
+	rateDenom, ok := types.ParseDecimal(strings.TrimSpace(params.RateDenom))
 	if !ok || rateDenom.Sign() <= 0 {
 		writeError(w, http.StatusBadRequest, req.ID, codeInvalidParams, "rateDenom must be a positive decimal integer", nil)
 		return

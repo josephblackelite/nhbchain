@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"nhbchain/core"
+	"nhbchain/crypto"
 	posv1 "nhbchain/proto/pos"
 
 	"google.golang.org/grpc/codes"
@@ -94,6 +95,12 @@ type finalityUpdatePayload struct {
 	Block     string `json:"block,omitempty"`
 	Height    uint64 `json:"height,omitempty"`
 	Timestamp int64  `json:"ts"`
+	// TxType, Value and Recipient say what the transaction that carries the
+	// reference is (ledger PL-EXT-143): the type byte, the amount as a decimal
+	// string and the recipient as a bech32 address. Omitted when unknown.
+	TxType    uint8  `json:"txType,omitempty"`
+	Value     string `json:"value,omitempty"`
+	Recipient string `json:"recipient,omitempty"`
 }
 
 func finalityUpdatePayloadFrom(update core.POSFinalityUpdate) finalityUpdatePayload {
@@ -111,6 +118,17 @@ func finalityUpdatePayloadFrom(update core.POSFinalityUpdate) finalityUpdatePayl
 	}
 	if len(update.BlockHash) > 0 {
 		payload.Block = encodeHex(update.BlockHash)
+	}
+	payload.TxType = uint8(update.TxType)
+	if update.Value != nil {
+		payload.Value = update.Value.String()
+	}
+	if len(update.Recipient) > 0 {
+		// NewAddress refuses anything that is not a 20-byte address; such a
+		// recipient is left out of the frame.
+		if addr, err := crypto.NewAddress(crypto.NHBPrefix, update.Recipient); err == nil {
+			payload.Recipient = addr.String()
+		}
 	}
 	return payload
 }
