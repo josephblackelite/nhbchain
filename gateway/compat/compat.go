@@ -35,6 +35,14 @@ type Dispatcher struct {
 // unbounded number of upstream calls for one token.
 const maxBatchRequests = 10
 
+// maxUpstreamResponseBytes bounds how much of a service's answer the gateway
+// reads into memory for one call (ledger PL-EXT-182, reported to us on 2026-12-13).
+// The answer was read to its end with no limit, so a service that returned a body
+// without an end, or a very large one, kept the memory of the gateway for as long as
+// the call ran, once for each call of a batch. The answers of the services behind
+// /rpc are records and short lists; 8 MiB is far above any of them.
+const maxUpstreamResponseBytes = 8 << 20
+
 // codeInsufficientScope is the JSON-RPC error for a call whose service needs a
 // scope that the caller's token does not hold.
 const codeInsufficientScope = -32004
@@ -202,9 +210,13 @@ func (d *Dispatcher) handleSingle(ctx context.Context, req rpcRequest, authoriza
 		return resp
 	}
 	defer httpResp.Body.Close()
-	body, err := io.ReadAll(httpResp.Body)
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, maxUpstreamResponseBytes+1))
 	if err != nil {
 		resp.Error = &rpcError{Code: -32003, Message: fmt.Sprintf("read response: %v", err)}
+		return resp
+	}
+	if len(body) > maxUpstreamResponseBytes {
+		resp.Error = &rpcError{Code: -32003, Message: fmt.Sprintf("read response: the service's answer is larger than %d bytes", maxUpstreamResponseBytes)}
 		return resp
 	}
 	if httpResp.StatusCode >= 400 {

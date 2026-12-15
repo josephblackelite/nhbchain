@@ -517,6 +517,9 @@ type jsonRPCErrorObj struct {
 	Data    json.RawMessage `json:"data"`
 }
 
+// nodeErrorBodyLimit is how much of a failed answer of the node is read for the text of the error.
+const nodeErrorBodyLimit = 4 << 10
+
 func (c *RPCNodeClient) call(ctx context.Context, method string, params interface{}, out interface{}) error {
 	id := c.nextID.Add(1)
 	bodyStruct := jsonRPCRequest{
@@ -543,7 +546,9 @@ func (c *RPCNodeClient) call(ctx context.Context, method string, params interfac
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		// Only the start of a failed answer goes into the message (ledger PL-EXT-182: it was read to its end,
+		// with no limit, and the whole of it was put into an error that is logged and returned).
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, nodeErrorBodyLimit))
 		return fmt.Errorf("node rpc %s failed: status=%d body=%s", method, resp.StatusCode, string(body))
 	}
 	var rpcResp jsonRPCResponse
