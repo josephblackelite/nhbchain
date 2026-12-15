@@ -72,6 +72,12 @@ const (
 	walletDefaultTimeout     = 10 * time.Second
 	walletCodeEscrowNotFound = -32022
 	walletCodeInvalidParams  = -32602
+
+	// walletResponseLimit bounds how much of the node's answer is read into memory
+	// (ledger PL-EXT-182, reported to us on 2026-12-13): it was read to its end, with no
+	// limit, and then decoded. An answer here is one escrow or one identity record, a few
+	// hundred bytes; 1 MiB, the size the gateway allows a request, is far above that.
+	walletResponseLimit = 1 << 20
 )
 
 func newWalletRoutes(target *url.URL) (*walletRoutes, error) {
@@ -216,9 +222,12 @@ func (wr *walletRoutes) callRPC(ctx context.Context, method string, params inter
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, walletResponseLimit+1))
 	if err != nil {
 		return nil, fmt.Errorf("read rpc response: %w", err)
+	}
+	if len(data) > walletResponseLimit {
+		return nil, fmt.Errorf("read rpc response: the answer is larger than %d bytes", walletResponseLimit)
 	}
 	var rpcResp walletRPCResponse
 	if err := json.Unmarshal(data, &rpcResp); err != nil {
